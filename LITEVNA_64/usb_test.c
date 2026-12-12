@@ -44,13 +44,13 @@ void chip_reset(void) { reset_asked = 1; }
 #include "usb.c"
 
 /* What shell.c takes from dipstick.c */
-typedef uint32_t freq_t;
+typedef uint64_t freq_t;
 #define FREQUENCY_MIN 50000U
-#define FREQUENCY_MAX 3000000000U
+#define FREQUENCY_MAX 6300000000ULL
 #define SWEEP_POINTS_MAX 201
 #define SAVEAREA_MAX 5
 #define CALSTAT_APPLY 0x100
-#define DT_LV_VERSION "V0.3"
+#define DT_LV_VERSION "V0.4"
 #define DT_VERSION "DT-1.14"
 #include "rf.h"
 typedef struct {
@@ -84,7 +84,7 @@ static void cal_interpolate_from(const properties_t *p, freq_t f, float c[3][2])
 }
 static void apply_error_term(float d[2], float c[3][2]) { d[0] -= c[0][0]; }
 static freq_t rf_f; static int rf_count;
-void rf_set_freq(uint32_t hz) { rf_f = hz; }
+void rf_set_freq(uint64_t hz) { rf_f = hz; }
 int rf_measure_s11(cf_t *g, int mult) { (void)mult; g->re = rf_f / 4e9f; g->im = -(rf_f / 8e9f); rf_count++; return 1; }
 static void ui_enter_dfu(void) { dfu_asked = 1; }
 
@@ -233,7 +233,7 @@ int main(void) {
   r = exec("version");
   { int n = body(r, L, 4); const char *p = L[0]; while (*p && (*p < '0' || *p > '9')) p++;
     int ma = -1, mi = -1; sscanf(p, "%d.%d", &ma, &mi);
-    CHECK(n == 1 && ma == 0 && mi == 3, "version parses as 0.3 (NanoVNA-Saver then uses scan, frequencies, data)"); }
+    CHECK(n == 1 && ma == 0 && mi >= 2 && mi < 7, "version parses as 0.x, from 0.2 to 0.7 (NanoVNA-Saver then uses scan, frequencies, data)"); }
   r = exec("help");
   CHECK(strstr(r, "scan") && !strstr(r, "capture") && !strstr(r, "bandwidth") && !strstr(r, "sn:"),
         "help lists scan, and nothing NanoVNA-Saver would then call that is not there");
@@ -266,9 +266,9 @@ int main(void) {
     CHECK(ok, "scan with mask 0b110: S11 and S21 on each line, from saved slot 3 (the closest that covers 100-200 MHz)"); }
   r = exec("cal");
   CHECK(strstr(r, "saved slot 3") != NULL, "cal says so");
-  r = exec("scan 2500000000 3000000000 11 3");
-  { int n = body(r, L, 500); float f, a, b; bool ok = n == 11 && sscanf(L[10], "%f %f %f", &f, &a, &b) == 3 && fabsf(a - 0.75f) < 1e-5f;
-    CHECK(ok, "2.5-3 GHz: nothing covers it, so S11 comes uncorrected"); }
+  r = exec("scan 5650000000 6300000000 11 3");
+  { int n = body(r, L, 500); unsigned long long f = 0; float a, b; bool ok = n == 11 && sscanf(L[10], "%llu %f %f", &f, &a, &b) == 3 && f == 6300000000ull && fabsf(a - 1.575f) < 1e-5f;
+    CHECK(ok, "5.65-6.3 GHz (past 32 bits): frequencies whole, nothing covers it, so S11 comes uncorrected"); }
   r = exec("cal");
   CHECK(strstr(r, "none") != NULL, "cal says none");
 
@@ -293,17 +293,19 @@ int main(void) {
   printf("Mistakes and typing:\n");
   r = exec("scan 5 10");
   CHECK(strstr(r, "usage: scan") && ends_with_prompt(r), "a frequency out of range gets the usage line");
+  CHECK(strstr(exec("scan 6000000000 6400000000 11"), "usage: scan") != NULL, "past 6.3 GHz is refused");
+  CHECK(strstr(exec("sweep 5.65G 5.85G 21"), "usage") == NULL && strstr(exec("sweep"), "5650000000 5850000000 21") != NULL, "5.65G written with G");
   CHECK(strstr(exec("sweep 3000000 1000000"), "usage: sweep") != NULL, "stop below start is refused");
   CHECK(strstr(exec("scan 1000000 2000000 402"), "usage: scan") != NULL, "more than 401 points is refused");
   r = exec("bogus");
   CHECK(strstr(r, "bogus?") && ends_with_prompt(r), "an unknown command is named back with a ?");
   r = exec("verx\bsion");
-  CHECK(strstr(r, "DipStick V0.3") != NULL, "backspace works, for typing in a terminal");
+  CHECK(strstr(r, "DipStick " DT_LV_VERSION) != NULL, "backspace works, for typing in a terminal");
   got_n = 0; host_send("info\r\n"); unit_run(); got[got_n] = 0;
   { int prompts = 0; for (char *p = got; (p = strstr(p, "ch> ")); p++) prompts++;
     CHECK(prompts == 1, "CR LF runs the line once"); }
   got_n = 0; host_send("ver"); host_send("sion\r"); unit_run(); got[got_n] = 0;
-  CHECK(strstr(got, "DipStick V0.3") != NULL, "a line split across two packets");
+  CHECK(strstr(got, "DipStick " DT_LV_VERSION) != NULL, "a line split across two packets");
   exec("reset dfu");
   CHECK(dfu_asked && reset_asked, "reset dfu: update mode");
 
@@ -316,7 +318,7 @@ int main(void) {
   CHECK(tx_dead && fake_ms - t0 < 1024 + 400, "output with no program reading is dropped after 300 ms, not waited on");
   host_away = 0;
   got_n = 0; host_send("version\r"); unit_run(); got[got_n] = 0;
-  CHECK(strstr(got, "DipStick V0.3") != NULL, "and replies go again once a line comes in");
+  CHECK(strstr(got, "DipStick " DT_LV_VERSION) != NULL, "and replies go again once a line comes in");
 
   printf(fails ? "FAILED: %d failure(s)\n" : "ALL PASSED: 0 failure(s)\n", fails);
   return fails != 0;

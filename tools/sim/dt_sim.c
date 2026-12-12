@@ -16,10 +16,16 @@
 //------------------------------------------------------------------------------
 // Firmware stand-ins
 //------------------------------------------------------------------------------
+#ifdef DT_LITEVNA
+typedef uint64_t freq_t;      // as LITEVNA_64/dipstick.c: the unit sweeps to 6.3 GHz
+#else
 typedef uint32_t freq_t;
+#endif
 typedef uint32_t systime_t;
 #define SWEEP_POINTS_MAX 201
-#ifdef DT_V2
+#ifdef DT_LITEVNA
+#define SAVEAREA_MAX 6        // the LiteVNA port's: five ranges and "this band only"
+#elif defined(DT_V2)
 #define SAVEAREA_MAX 5        // the NanoVNA V2_2 port's slots
 #else
 #define SAVEAREA_MAX 7
@@ -38,7 +44,11 @@ typedef uint32_t systime_t;
 enum { ST_START, ST_STOP, ST_CENTER, ST_SPAN, ST_CW };
 #define SWEEP_POINTS_MIN 21
 #define FREQUENCY_MIN 600
+#ifdef DT_LITEVNA
+#define FREQUENCY_MAX 6300000000ULL
+#else
 #define FREQUENCY_MAX 2700000000U
+#endif
 enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 #define MEASURE_NONE 0
 #define MEASURE_DT_ANALYZER 7
@@ -71,7 +81,12 @@ enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 #define VNA_MODE(x) 0
 
 typedef struct { freq_t lo, hi; const char *name; } dt_band_t;
+#ifdef DT_LITEVNA
+#define DT_BAND_COUNT     29
+#define DT_BAND_MW_FIRST   24
+#else
 #define DT_BAND_COUNT     24
+#endif
 #define DT_BAND_HF_FIRST    0
 #define DT_BAND_VU_FIRST   10
 #define DT_BAND_LORA_FIRST 16
@@ -708,7 +723,9 @@ static int dt_sim_lv(void) {
 
   printf("Calibrate\n");
   dt_go(V_CAL_SETUP, 0); dt_build_model();
-  expect("four ranges, the fourth 1 to 3 GHz", M.n_items == 4 && !strcmp(M.items[3].label, "1 to 3 GHz"));
+  expect("five ranges, the fourth 1 to 3 GHz, the fifth 3 to 6.3 GHz",
+         M.n_items == 5 && !strcmp(M.items[3].label, "1 to 3 GHz") && !strcmp(M.items[4].label, "3 to 6.3 GHz"));
+  lv_snap("lv_cal_setup");
   dt_select(); expect_view(V_CAL_STEP, -1);
   lv_snap("lv_cal_open");
   attached = PART_OPEN; push();
@@ -721,6 +738,29 @@ static int dt_sim_lv(void) {
   dt_select_band(5); dt_band = 5; dt_go(V_CHECK, 0); loop_once(); loop_once(); dt_build_model();
   expect("20m: dip near 14.050 MHz, SWR 1.20", fabs((double)M.f_dip - 14.05e6) < 5e3 && fabs(M.swr - 1.20f) < 0.02f);
   lv_snap("lv_check_20m");
+
+  printf("6.3 GHz (past 32 bits of Hz)\n");
+  dt_go(V_CAL_SETUP, 4); dt_select();
+  expect("3 to 6.3 GHz: sweep set to it, 201 points", frequency0 == 3000000000ULL && frequency1 == 6300000000ULL && sweep_points == 201);
+  attached = PART_OPEN; push(); attached = PART_SHORT; push(); attached = PART_LOAD; push(); expect_view(V_CAL_DONE, -1);
+  expect("...saved to slot 4", slot_used[4] && slots[4]._cal_frequency0 == 3000000000ULL && slots[4]._cal_frequency1 == 6300000000ULL);
+  { int b6 = -1, bfpv = -1;
+    for (int b = DT_BAND_MW_FIRST; b < DT_BAND_COUNT; b++) { if (!strcmp(dt_bands[b].name, "6cm")) b6 = b; if (!strcmp(dt_bands[b].name, "FPV 5.8")) bfpv = b; }
+    U.group = 4; dt_go(V_BANDS, 0); dt_build_model();
+    expect("Microwave: 13cm, Wi-Fi 2.4, Wi-Fi 5, 6cm, FPV 5.8", M.n_items == 5 && b6 >= 0 && bfpv >= 0 && !strcmp(dt_group_name(4), "Microwave"));
+    lv_snap("lv_bands_mw");
+    attached = PART_ANTENNA; res[0] = (typeof(res[0])){5.76e9, 60, 12}; n_res = 1;
+    dt_select_band(b6); dt_band = b6; dt_go(V_CHECK, 0); loop_once(); loop_once(); dt_build_model();
+    expect("6cm: swept across 5.65-5.85 GHz, dip near 5760 MHz, SWR 1.20, calibrated",
+           frequency0 <= 5650000000ULL && frequency1 >= 5850000000ULL && fabs((double)M.f_dip - 5.76e9) < 3e6 && fabs(M.swr - 1.20f) < 0.03f && !M.uncal);
+    lv_snap("lv_check_6cm");
+    dt_band_step(-1); dt_build_model();
+    expect("BAND down from 6cm goes to FPV 5.8, the next microwave band below", dt_band == bfpv); dt_select_band(b6); dt_band = b6; dt_go(V_CHECK, 0); loop_once();
+    dt_tune_open(); loop_once(); key(3);
+    strcpy(U.kp, "5800"); key(2);
+    expect("Tune: 5800 typed on the keypad is taken (more than 32 bits of Hz)", U.view == V_TUNE && U.tune_f == 5800000000ULL);
+    loop_once(); dt_build_model(); lv_snap("lv_tune_5800");
+    expect("...and measured there", frequency0 == 5800000000ULL); }
 
   printf("Settings and About\n");
   dt_go(V_SETTINGS, 0); dt_build_model();

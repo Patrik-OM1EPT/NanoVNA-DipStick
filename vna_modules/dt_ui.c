@@ -86,7 +86,7 @@ enum { A_SWR, A_SMITH, A_RX, A_COAXT, A_COUNT };
 #endif
 #define DT_VERSION "DT-1.14"      // shown on the About screen (H4 and V2 builds)
 #define DT_FV2_VERSION "V0.15"    // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
-#define DT_LV_VERSION "V0.3"      // the LiteVNA 64 port's own version (the same number is in LITEVNA_64/Makefile)
+#define DT_LV_VERSION "V0.4"      // the LiteVNA 64 port's own version (the same number is in LITEVNA_64/Makefile)
 #if defined(DT_FV2)
 #ifdef DT_FV3                     // NanoVNA-F V3: its own version number (the same number is in NANOVNA_F_V2/Makefile)
 #undef DT_FV2_VERSION
@@ -170,8 +170,14 @@ static const dt_calrange_t dt_cal_ranges[] = {
   {"LoRa/33cm", "800\x83" "1000 MHz", 800000000, 1000000000, 2},
 #ifdef DT_V2
   {"1-3 GHz",   "1\x83" "3 GHz",       1000000000U, 3000000000U, 3},   // 23cm, ADS-B, 2.4 GHz
+#ifdef DT_LITEVNA
+  {"3-6.3 GHz", "3\x83" "6.3 GHz",     3000000000ULL, 6300000000ULL, 4},   // 6cm, Wi-Fi 5, FPV 5.8
+};
+#define DT_CAL_PRESETS 5
+#else
 };
 #define DT_CAL_PRESETS 4
+#endif
 #define DT_CAL_BAND_SLOT (SAVEAREA_MAX - 1)   // "This band only" (5 slots on the SAA-2N)
 #else
 };
@@ -186,10 +192,22 @@ static const struct { const char *name, *span; uint8_t first, count; } dt_groups
   {"HF",             "160m\x83" "10m",   DT_BAND_HF_FIRST,   DT_BAND_VU_FIRST - DT_BAND_HF_FIRST},
   {"VHF / UHF",      "6m\x83" "23cm",    DT_BAND_VU_FIRST,   DT_BAND_LORA_FIRST - DT_BAND_VU_FIRST},
   {"LoRa / ISM",     "433 \x80 868 \x80 915", DT_BAND_LORA_FIRST, DT_BAND_SVC_FIRST - DT_BAND_LORA_FIRST},
+#ifdef DT_LITEVNA
+  {"Other services", "Air \x80 Marine \x80 GMRS \x80 CB", DT_BAND_SVC_FIRST, DT_BAND_MW_FIRST - DT_BAND_SVC_FIRST},
+  {"Microwave",      "13cm \x80 6cm \x80 Wi-Fi \x80 FPV", DT_BAND_MW_FIRST, DT_BAND_COUNT - DT_BAND_MW_FIRST},
+};
+#define DT_GROUPS 5
+#else
   {"Other services", "Air \x80 Marine \x80 GMRS \x80 CB", DT_BAND_SVC_FIRST, DT_BAND_COUNT - DT_BAND_SVC_FIRST},
 };
 #define DT_GROUPS 4
-static const char *dt_group_name(int g) { return g == 3 ? TR(dt_groups[3].name, "Iné služby") : dt_groups[g].name; }
+#endif
+static const char *dt_group_name(int g) {
+#ifdef DT_LITEVNA
+  if (g == 4) return TR(dt_groups[4].name, "Mikrovlny");
+#endif
+  return g == 3 ? TR(dt_groups[3].name, "Iné služby") : dt_groups[g].name;
+}
 static const char *dt_group_span(int g) { return g == 3 ? TR(dt_groups[3].span, "Letecké \x80 Námorné \x80 GMRS \x80 CB") : dt_groups[g].span; }
 
 #define DT_MULTI_MAX 10
@@ -770,6 +788,9 @@ static void dt_build_model(void) {
     M.items[0].label = TR("HF all bands", "HF všetky pásma"); M.items[1].label = "VHF / UHF"; M.items[2].label = "LoRa / 33cm";
 #ifdef DT_V2
     M.items[3].label = TR("1 to 3 GHz", "1 až 3 GHz");
+#endif
+#ifdef DT_LITEVNA
+    M.items[4].label = TR("3 to 6.3 GHz", "3 až 6,3 GHz");
 #endif
     M.n_items = DT_CAL_PRESETS;
     if (dt_band >= 0) { M.items[DT_CAL_PRESETS].label = TR("This band only", "Len toto pásmo"); M.items[DT_CAL_PRESETS].value = dt_bname(dt_band); M.n_items = DT_CAL_PRESETS + 1; }
@@ -1663,7 +1684,12 @@ static int dt_band_step_target(int dir) {
   int first, end;
   if (dt_band < DT_BAND_LORA_FIRST)     { first = DT_BAND_HF_FIRST;   end = DT_BAND_LORA_FIRST; }
   else if (dt_band < DT_BAND_SVC_FIRST) { first = DT_BAND_LORA_FIRST; end = DT_BAND_SVC_FIRST; }
+#ifdef DT_LITEVNA
+  else if (dt_band < DT_BAND_MW_FIRST)  { first = DT_BAND_SVC_FIRST;  end = DT_BAND_MW_FIRST; }
+  else                                  { first = DT_BAND_MW_FIRST;   end = DT_BAND_COUNT; }
+#else
   else                                  { first = DT_BAND_SVC_FIRST;  end = DT_BAND_COUNT; }
+#endif
   freq_t cur = dt_band_lo(dt_band);
   int best = -1;
   for (int b = first; b < end; b++) {
@@ -1827,7 +1853,7 @@ static freq_t dt_kp_value(uint32_t unit) {
   }
   if (!digits) return 0;
   uint64_t hz = whole * unit + frac * unit / div;
-  return hz > 0xFFFFFFFFULL ? 0 : (freq_t)hz;
+  return (freq_t)hz != hz ? 0 : (freq_t)hz;          // past what freq_t holds (32 bits on most units)
 }
 
 #ifdef DT_LITEVNA

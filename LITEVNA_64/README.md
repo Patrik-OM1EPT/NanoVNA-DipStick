@@ -17,7 +17,7 @@ calibration, storage and controls on top, the way the NanoVNA-F V2 port does.
 and controls pass the simulator, and the measurement code is AetherVNA's,
 which works on AetherVNA's own unit (hardware revision 2: AT32F403A, MS5351M,
 two MAX2871). DipStick on a real unit has not been tried yet. The current build
-is **V0.3**.
+is **V0.4**.
 
 Working, by design: Antenna Check, Multi-band Scan, Tune Mode, Cable Check,
 Coax Test, the charts, the open / short / load calibration wizard, saved
@@ -48,7 +48,7 @@ and **save them as Touchstone files** (`.s1p`) for other programs or a forum
 post. The screen goes on as usual while a PC is connected.
 
 - Port 1 (S11) only: S21 reads 0.
-- 50 kHz to 3 GHz, up to 401 points a sweep.
+- 50 kHz to 6.3 GHz, up to 401 points a sweep.
 - The PC's sweeps use the calibration on the screen if it covers their range,
   otherwise the saved one that covers it most closely, otherwise none: calibrate
   on the unit first, over the range you'll sweep from the PC.
@@ -58,7 +58,7 @@ post. The screen goes on as usual while a PC is connected.
   mode, so the unit can be updated without the jog).
 
 Not yet: brightness control (the backlight is full on), PORT 2 (S21), the
-microSD slot, and frequencies above 3 GHz (see *Range* below).
+microSD slot.
 
 ## Installing, and going back
 
@@ -117,9 +117,22 @@ takes a little longer than on the H4. Each point is measured at least twice, and
 
 ### Range
 
-The unit sweeps to 6.3 GHz, but this build stops at 3 GHz. DipStick's bands go
-up to 23cm, its calibration ranges to 3 GHz, and its frequencies are 32-bit
-numbers throughout. Going higher is possible later.
+50 kHz to 6.3 GHz, the whole range of the unit (from V0.4; 3 GHz before).
+6.0-6.3 GHz is past the MAX2871's datasheet but tuned and read cleanly on
+AetherVNA's unit.
+
+- **Calibrate** has a fifth range, **3 to 6.3 GHz**.
+- **Antenna Check** has a **Microwave** group: 13cm, Wi-Fi 2.4, Wi-Fi 5, 6cm
+  and FPV 5.8 (band edges only, no mode presets).
+- Above 3 GHz the receiver uses AetherVNA's gains (x3 to 5.3 GHz, x8 above).
+  AetherVNA checked them with a thru on port 2; with an open or short on port
+  1 above 1 GHz they are not yet checked, so watch for odd readings there.
+- Readings are a little noisier up there (synthesizer phase noise): about
+  0.01 dB at 3-5 GHz and 0.05 dB at 5-6.3 GHz sweep to sweep, by AetherVNA's
+  measurements. Fine for SWR; a short cable and a good calibration matter
+  more at these frequencies than anything else.
+- Frequencies are 64-bit numbers in this build only (32 bits stop at 4.29
+  GHz); the other models' builds are unchanged.
 
 ## For the first person to try it
 
@@ -139,6 +152,8 @@ Please open an issue with what you saw. Most useful:
 - USB: does a COM port appear when it's plugged in? Does NanoVNA-Saver connect
   and show the same SWR as the screen? If the port doesn't appear, Device
   Manager's error for it (or `dmesg` on Linux) helps.
+- Above 3 GHz: after calibrating 3 to 6.3 GHz, what does Antenna Check show
+  with the 50 ohm load, and with a 5.8 GHz antenna you know?
 
 ## Building
 

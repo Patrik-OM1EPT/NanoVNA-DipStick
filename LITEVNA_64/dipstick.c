@@ -31,16 +31,16 @@
 //------------------------------------------------------------------------------
 // The NanoVNA-D names DipStick is written against
 //------------------------------------------------------------------------------
-typedef uint32_t freq_t;
+typedef uint64_t freq_t;                    // 64-bit: the unit sweeps to 6.3 GHz, past 32 bits of Hz
 typedef uint32_t systime_t;
 #define SWEEP_POINTS_MAX 201
 #define SWEEP_POINTS_MIN 21
-#define SAVEAREA_MAX 5
+#define SAVEAREA_MAX 6                      // five calibration ranges, and "this band only"
 #define TRACES_MAX 4
 #define LCD_WIDTH 480                       // the landscape grid: touch_position() answers in this
 #define LCD_HEIGHT 320
 #define FREQUENCY_MIN 50000U
-#define FREQUENCY_MAX 3000000000U           // the unit goes to 6.3 GHz; DipStick's frequencies are 32 bits
+#define FREQUENCY_MAX 6300000000ULL         // as AetherVNA measured it: 6.0-6.3 GHz is past the MAX2871's datasheet
 #define INFINITY_F INFINITY
 #define vna_isinff(x) isinf(x)
 #define vna_sqrtf(x) sqrtf(x)
@@ -98,11 +98,12 @@ enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 
 // Bands, modes and results: as in nanovna.h
 typedef struct { freq_t lo, hi; const char *name; } dt_band_t;
-#define DT_BAND_COUNT     24
+#define DT_BAND_COUNT     29
 #define DT_BAND_HF_FIRST    0
 #define DT_BAND_VU_FIRST   10
 #define DT_BAND_LORA_FIRST 16
 #define DT_BAND_SVC_FIRST  19
+#define DT_BAND_MW_FIRST   24                // microwave: this unit only (13cm, 6cm, Wi-Fi, FPV)
 enum { DT_MODE_BAND = 0, DT_MODE_CW, DT_MODE_DIGI, DT_MODE_SSB, DT_MODE_AM, DT_MODE_FM, DT_MODE_COUNT };
 enum { DT_ITU_R1 = 1, DT_ITU_R2 = 2, DT_ITU_R3 = 3 };
 typedef struct { uint8_t flags, stamp; float swr, r, x; freq_t f_dip, bw_lo, bw_hi; } dt_result_t;
@@ -129,7 +130,8 @@ float dt_port_z(void);
 //------------------------------------------------------------------------------
 // What is kept in flash: the second bank, which nothing else on the unit uses
 //------------------------------------------------------------------------------
-#define LV_MAGIC       0x4C564454u                  // "TDVL"
+#define LV_MAGIC       0x4C564454u                  // "TDVL": settings
+#define LV_CAL_MAGIC   0x4C564455u                  // "UDVL": calibrations (64-bit frequencies from V0.4)
 #define CONFIG_ADDR    (FLASH2_BASE)                // 1 sector
 #define RESULTS_ADDR   (FLASH2_BASE + 0x0800u)      // 1 sector: saved results
 #define SLOT_ADDR(i)   (FLASH2_BASE + 0x1000u + (uint32_t)(i) * 0x2000u)   // 4 sectors a calibration
@@ -194,13 +196,13 @@ static void config_load(void) {
 static const properties_t *get_properties(int id) {
   if (id < 0 || id >= SAVEAREA_MAX) return NULL;
   const properties_t *p = (const properties_t *)SLOT_ADDR(id);
-  if (p->magic != LV_MAGIC || p->checksum != checksum(p, offsetof(properties_t, checksum))) return NULL;
+  if (p->magic != LV_CAL_MAGIC || p->checksum != checksum(p, offsetof(properties_t, checksum))) return NULL;
   return p;
 }
 static bool caldata_verify(int id) { return get_properties(id) != NULL; }
 static int caldata_save(int id) {
   if (id < 0 || id >= SAVEAREA_MAX) return -1;
-  current_props.magic = LV_MAGIC;
+  current_props.magic = LV_CAL_MAGIC;
   current_props.checksum = checksum(&current_props, offsetof(properties_t, checksum));
   return flash2_erase(SLOT_ADDR(id), 0x2000) && flash2_write(SLOT_ADDR(id), &current_props, sizeof current_props) ? 0 : -1;
 }
@@ -270,10 +272,10 @@ static void cal_interpolate_from(const properties_t *p, freq_t f, float c[3][2])
   if (n < 2 || f <= p->_cal_frequency0) i = 0;
   else if (f >= p->_cal_frequency1) { i = n - 2; t = 1; }
   else {
-    uint32_t span = p->_cal_frequency1 - p->_cal_frequency0;
+    freq_t span = p->_cal_frequency1 - p->_cal_frequency0;
     uint64_t pos = (uint64_t)(f - p->_cal_frequency0) * (uint32_t)(n - 1);
     i = (int)(pos / span);
-    t = (float)(uint32_t)(pos % span) / (float)span;
+    t = (float)(pos % span) / (float)span;
     if (i > n - 2) { i = n - 2; t = 1; }
   }
   for (int k = 0; k < 3; k++)

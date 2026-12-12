@@ -68,10 +68,10 @@ char *dt_fmt_fixed(char *p, float v, int decimals) {
 
 static char *cat(char *p, const char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
 
-char *dt_fmt_freq(char *p, uint32_t hz) {
+char *dt_fmt_freq(char *p, dt_hz_t hz) {
   if (hz >= 1000000) { p = dt_fmt_fixed(p, hz / 1e6f, hz >= 100000000 ? 2 : 3); return cat(p, " MHz"); }
   if (hz >= 1000)    { p = dt_fmt_fixed(p, hz / 1e3f, hz >= 100000 ? 0 : 1);    return cat(p, " kHz"); }
-  p = dt_fmt_uint(p, hz);
+  p = dt_fmt_uint(p, (uint32_t)hz);                  // under 1 kHz here
   return cat(p, " Hz");
 }
 
@@ -359,7 +359,7 @@ static void build_owner(const dt_model_t *m) { (void)m; }
 #define G_W 296
 #define G_H 92
 
-static int graph_x(const dt_model_t *m, uint32_t f) {
+static int graph_x(const dt_model_t *m, dt_hz_t f) {
   if (m->f1 <= m->f0) return G_X;
   if (f < m->f0) f = m->f0;
   if (f > m->f1) f = m->f1;
@@ -458,7 +458,7 @@ static void build_check(const dt_model_t *m) {
       dt_text(DT_W - 14, y + 7, &dt_font_small, T->muted, DT_RIGHT, TR("dip is outside", "minimum je mimo"));
       dt_text(DT_W - 14, y + 21, &dt_font_small, T->muted, DT_RIGHT, TR("the sweep", "merania"));
     } else if (dir) {
-      uint32_t diff = m->f_dip > m->target ? m->f_dip - m->target : m->target - m->f_dip;
+      dt_hz_t diff = m->f_dip > m->target ? m->f_dip - m->target : m->target - m->f_dip;
       char *p = cat(b2, TR("dip is ", "minimum je ")); dt_fmt_freq(p, diff);
       dt_text(DT_W - 14, y + 7, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b2));
       dt_text(DT_W - 14, y + 21, &dt_font_small, T->muted, DT_RIGHT, dir < 0 ? TR("below target", "pod cieľom") : TR("above target", "nad cieľom"));
@@ -485,7 +485,7 @@ static void build_check(const dt_model_t *m) {
   if (m->ref_curve && m->ref_n >= 2) {             // saved result, thin and muted under the live curve
     int16_t *pts = dt_pts;
     for (int i = 0; i < m->ref_n; i++) {
-      pts[2 * i] = graph_x(m, m->ref_f0 + (uint32_t)((uint64_t)(m->ref_f1 - m->ref_f0) * i / (m->ref_n - 1)));
+      pts[2 * i] = graph_x(m, m->ref_f0 + (dt_hz_t)((uint64_t)(m->ref_f1 - m->ref_f0) * i / (m->ref_n - 1)));
       pts[2 * i + 1] = graph_y(m->ref_curve[i] / 100.0f);
     }
     dt_polyline(pts, m->ref_n, 1, T->text);
@@ -552,15 +552,20 @@ static void build_tune(const dt_model_t *m) {
   }
   row(y, rh, TR("IMPEDANCE", "IMPEDANCIA"), ok ? dt_strdup(b1) : "-", T->text); y += rh;
   const char *lc_label = TR("SERIES L / C", "SÉRIOVÉ L / C");
+#ifdef DT_LITEVNA
+#define DT_SMALL_LC(v) ((v) < 10.0f)                 // GHz parts are fractions of a nH or pF
+#else
+#define DT_SMALL_LC(v) 0
+#endif
   if (ok) {
     float w = 6.2831853f * (float)m->tune_f, ax = m->x < 0 ? -m->x : m->x;
     if (ax < 0.5f) strcpy(b1, TR("resonant", "v rezonancii"));
     else if (m->x > 0) {                               // inductive
       float l = m->x / w * 1e9f; lc_label = TR("SERIES L", "SÉRIOVÉ L");
-      char *p = dt_fmt_fixed(b1, l >= 1000.0f ? l / 1000.0f : l, l >= 1000.0f ? 2 : 0); cat(p, l >= 1000.0f ? " uH" : " nH");
+      char *p = dt_fmt_fixed(b1, l >= 1000.0f ? l / 1000.0f : l, l >= 1000.0f || DT_SMALL_LC(l) ? 2 : 0); cat(p, l >= 1000.0f ? " uH" : " nH");
     } else {                                           // capacitive
       float c = 1e12f / (w * ax); lc_label = TR("SERIES C", "SÉRIOVÉ C");
-      char *p = dt_fmt_fixed(b1, c >= 1000.0f ? c / 1000.0f : c, c >= 1000.0f ? 2 : 0); cat(p, c >= 1000.0f ? " nF" : " pF");
+      char *p = dt_fmt_fixed(b1, c >= 1000.0f ? c / 1000.0f : c, c >= 1000.0f || DT_SMALL_LC(c) ? 2 : 0); cat(p, c >= 1000.0f ? " nF" : " pF");
     }
   }
   row(y, rh, lc_label, ok ? dt_strdup(b1) : "-", T->text); y += rh;

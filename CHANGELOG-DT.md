@@ -1,12 +1,26 @@
 # Dude Tested firmware changelog
 
+## DipStick for the LiteVNA 64, V0.4 (experimental, not yet run on a unit)
+- **To 6.3 GHz**, the unit's whole range (3 GHz before). Frequencies are 64-bit in this
+  build only; the H4, F V2, F V3 and Lite builds are unchanged (same sizes, and the H4's
+  reference screens match pixel for pixel).
+- Calibrate has a fifth range, **3 to 6.3 GHz** (a sixth calibration slot).
+- Antenna Check and Multi-band Scan have a **Microwave** group: 13cm, Wi-Fi 2.4, Wi-Fi 5,
+  6cm and FPV 5.8. BAND up / down steps among them.
+- Above 3 GHz the receiver gain follows AetherVNA's table (x3 to 5.3 GHz, x8 above),
+  checked there with a thru; with an open or short above 1 GHz it is not yet checked.
+- Tune shows a series L or C under 10 nH / 10 pF with two decimals (GHz parts).
+- USB: sweeps to 6.3 GHz too.
+- Calibrations saved by V0.1-V0.3 are not read (their frequencies were 32-bit); nobody
+  has run those on a unit, so nothing is lost.
+
 ## DipStick for the LiteVNA 64, V0.3 (experimental, not yet run on a unit)
 - **USB**: the unit shows up on a computer as a serial port, the same kind every NanoVNA
   firmware uses (0483:5740; no driver needed on Windows 10 and later), and answers the
   NanoVNA shell commands PC programs use: `info`, `version`, `sweep`, `scan` (with the
   output mask), `frequencies`, `data`, plus `cal` and `reset` / `reset dfu`. NanoVNA-Saver
   and NanoVNA-App can read sweeps and save them as Touchstone files.
-- Port 1 only (S21 reads 0), 50 kHz to 3 GHz, up to 401 points. A PC sweep runs between
+- Port 1 only (S21 reads 0), 50 kHz to 3 GHz (6.3 GHz from V0.4), up to 401 points. A PC sweep runs between
   the screen's own points, with the calibration that covers its range, so the screen goes
   on as it was.
 - The driver is AetherVNA's, which has run on the LiteVNA 64, adapted: always clocked from

@@ -46,6 +46,14 @@ const dt_band_t dt_bands[DT_BAND_COUNT] = {
   {156000000, 162025000, "Marine"},
   {462550000, 467725000, "GMRS/FRS"},
   { 26965000,  27405000, "CB"},
+#ifdef DT_LITEVNA
+  // Microwave (this unit sweeps to 6.3 GHz): no mode presets, the band edges only
+  {2300000000ULL, 2450000000ULL, "13cm"},
+  {2400000000ULL, 2483500000ULL, "Wi-Fi 2.4"},
+  {5150000000ULL, 5850000000ULL, "Wi-Fi 5"},
+  {5650000000ULL, 5850000000ULL, "6cm"},
+  {5645000000ULL, 5945000000ULL, "FPV 5.8"},
+#endif
 };
 
 // Sparse ITU edge overrides (flash). Bands not listed keep dt_bands[] edges.

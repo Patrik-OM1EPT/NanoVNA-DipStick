@@ -21,7 +21,7 @@
 #include "rf.h"
 
 #define FREQ_MIN   50000u
-#define FREQ_MAX   3000000000u          /* DipStick's frequencies are 32 bits; the unit goes to 6.3 GHz */
+#define FREQ_MAX   6300000000ull        /* AetherVNA: every point to 6.3 GHz tunes and reads (6.0-6.3 past the MAX2871's datasheet) */
 #define SPLIT_HZ   100000000u           /* MS5351M below, MAX2871 pair from here */
 #define SEG_N      2000                 /* 41 IF cycles at 24 MHz / 41 */
 #define IF_STEP    41                   /* (41 * i) mod 2000 is the IF phase index of sample i */
@@ -155,20 +155,21 @@ static void mx_tune(uint64_t f) {
 #define SETTLE_HIGH_US 1000
 #define SETTLE_BAND_US 20000
 static int band = -1;                   /* 0 low (MS5351M), 1 high (MAX2871), -1 off */
-static uint32_t cur_hz;
+static uint64_t cur_hz;
 
 /* IF gain by frequency, measured with a thru: keeps the IF well clear of clipping.
    The ratio does not change with gain, so a calibration holds across it. */
-static int gain_for(uint32_t f) {
+static int gain_for(uint64_t f) {      /* PB14 x3 (1), PB15 x1.9 (2), both x8 (3): AetherVNA's table */
   if (f < SPLIT_HZ) return 0;
   if (f < 2800000000u) return 2;
-  return 1;
+  if (f < 5300000000ull) return 1;
+  return 3;
 }
 /* Captures a point: one below 187.5 MHz, two above (the MAX2871's near-integer states,
    which only a retune draws again) */
-static int avg_for(uint32_t f) { return f < 187500000u ? 1 : 2; }
+static int avg_for(uint64_t f) { return f < 187500000u ? 1 : 2; }
 
-static void tune(uint32_t f) {
+static void tune(uint64_t f) {
   int b = f >= SPLIT_HZ;
   if (b != band) {
     if (b) { ms_outputs_off(); mx_init(); pin_set(P_BAND, 1); }
@@ -182,7 +183,7 @@ static void tune(uint32_t f) {
   delay_us(b ? SETTLE_HIGH_US : SETTLE_LOW_US);
 }
 
-void rf_set_freq(uint32_t hz) {
+void rf_set_freq(uint64_t hz) {
   if (hz < FREQ_MIN) hz = FREQ_MIN;
   if (hz > FREQ_MAX) hz = FREQ_MAX;
   cur_hz = hz;

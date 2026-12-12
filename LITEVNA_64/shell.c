@@ -28,8 +28,8 @@ static float sh_s11[SH_POINTS_MAX][2];
 //------------------------------------------------------------------------------
 // Output
 //------------------------------------------------------------------------------
-static void sh_uint(uint32_t v) {
-  char b[11]; int n = 0;
+static void sh_uint(uint64_t v) {
+  char b[21]; int n = 0;
   do b[n++] = (char)('0' + v % 10); while (v /= 10);
   while (n) usb_putc(b[--n]);
 }
@@ -38,12 +38,12 @@ static void sh_num(float v) {                 // six decimals, like NanoVNA-D's 
   if (v < 0) { usb_putc('-'); v = -v; }
   if (v > 1e6f) v = 1e6f;
   uint64_t q = (uint64_t)((double)v * 1e6 + 0.5);
-  sh_uint((uint32_t)(q / 1000000u));
+  sh_uint(q / 1000000u);
   usb_putc('.');
   uint32_t fr = (uint32_t)(q % 1000000u);
   for (uint32_t d = 100000; d; d /= 10) usb_putc((char)('0' + fr / d % 10));
 }
-static void sh_mhz(freq_t f) { sh_uint(f / 1000000u); usb_putc('.'); uint32_t r = f % 1000000u; for (uint32_t d = 100000; d; d /= 10) usb_putc((char)('0' + r / d % 10)); }
+static void sh_mhz(freq_t f) { sh_uint(f / 1000000u); usb_putc('.'); uint32_t r = (uint32_t)(f % 1000000u); for (uint32_t d = 100000; d; d /= 10) usb_putc((char)('0' + r / d % 10)); }
 
 //------------------------------------------------------------------------------
 // Input: whole numbers (0x and 0b allowed), and frequencies (1500000, 1.5M, 1500k)
@@ -152,7 +152,7 @@ static void sh_info(void) {
   usb_puts("Board: LiteVNA 64\r\n"
            "Firmware: DipStick " DT_LV_VERSION " (" DT_VERSION "), an antenna analyzer\r\n"
            "Measures port 1 (S11) only: S21 reads 0\r\n"
-           "Range: 50 kHz to 3 GHz, up to 401 points\r\n"
+           "Range: 50 kHz to 6.3 GHz, up to 401 points\r\n"
            "Calibration: the unit's own, chosen to cover the range (command: cal)\r\n"
            "Build: " __DATE__ " " __TIME__ "\r\n");
 }
