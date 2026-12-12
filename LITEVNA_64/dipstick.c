@@ -230,6 +230,7 @@ static void chThdSleepMilliseconds(int ms) { delay_ms((uint32_t)ms); }
 #define CAL_AVG 2                            // captures a point while calibrating, times the usual
 static int sweep_avg = 1;
 static void input_poll(void);
+static void usb_service(void);              // shell.c: a command from the PC, run between points
 
 static freq_t getFrequency(int i) {
   int n = sweep_points > 1 ? sweep_points - 1 : 1;
@@ -262,25 +263,26 @@ static void apply_error_term(float d[2], float c[3][2]) {
   d[0] = (mr * er + mi * ei) / sq;
   d[1] = (mi * er - mr * ei) / sq;
 }
-// Error terms at f, from the stored calibration's own frequency grid
-static void cal_interpolate(freq_t f, float c[3][2]) {
-  int n = cal_sweep_points, i = 0;
+// Error terms at f, from a calibration's own frequency grid (the one in use, or a saved one)
+static void cal_interpolate_from(const properties_t *p, freq_t f, float c[3][2]) {
+  int n = p->_cal_sweep_points, i = 0;
   float t = 0;
-  if (n < 2 || f <= cal_frequency0) i = 0;
-  else if (f >= cal_frequency1) { i = n - 2; t = 1; }
+  if (n < 2 || f <= p->_cal_frequency0) i = 0;
+  else if (f >= p->_cal_frequency1) { i = n - 2; t = 1; }
   else {
-    uint32_t span = cal_frequency1 - cal_frequency0;
-    uint64_t pos = (uint64_t)(f - cal_frequency0) * (uint32_t)(n - 1);
+    uint32_t span = p->_cal_frequency1 - p->_cal_frequency0;
+    uint64_t pos = (uint64_t)(f - p->_cal_frequency0) * (uint32_t)(n - 1);
     i = (int)(pos / span);
     t = (float)(uint32_t)(pos % span) / (float)span;
     if (i > n - 2) { i = n - 2; t = 1; }
   }
   for (int k = 0; k < 3; k++)
     for (int j = 0; j < 2; j++) {
-      float a = cal_data[k][i][j], b = n > 1 ? cal_data[k][i + 1][j] : a;
+      float a = p->_cal_data[k][i][j], b = n > 1 ? p->_cal_data[k][i + 1][j] : a;
       c[k][j] = a + (b - a) * t;
     }
 }
+static void cal_interpolate(freq_t f, float c[3][2]) { cal_interpolate_from(&current_props, f, c); }
 
 // One sweep into measured[0]. Returns false if the jog or a touch cut it short.
 static bool sweep(bool break_on_operation) {
@@ -301,6 +303,7 @@ static bool sweep(bool break_on_operation) {
       apply_error_term(d, c);
     }
     measured[0][i][0] = d[0]; measured[0][i][1] = d[1];
+    usb_service();
     if (break_on_operation) {
       input_poll();
       if (operation_requested) return false;
@@ -459,6 +462,7 @@ void lcd_set_rotation(uint8_t r) { lcd_rotate(r); }
 static void lcd_bulk(int x, int y, int w, int h) {
   lcd_blit_swapped(x, y, w, h, spi_buffer);
   jog_sample();                             // about every 10 ms while a screen is drawn
+  usb_poll();
 }
 
 //------------------------------------------------------------------------------
@@ -572,6 +576,7 @@ void dt_ui_start(void);
 void dt_ui_enter(void);
 #include "../vna_modules/dt_analyzer.c"
 #include "../vna_modules/dt_ui.c"
+#include "shell.c"
 
 //------------------------------------------------------------------------------
 static void stop(const char *a, const char *b) {
@@ -602,6 +607,7 @@ int main(void) {
   int wait = 0;
   if (!(rf & RF_SOURCE_FOUND)) { text(lcd_w() / 2, 300, &dt_font_body, C_BAD, C_BG, 1, TR("Signal source does not answer", "Zdroj signálu neodpovedá")); wait = 1; }
   if (boot_guard_tripped()) { text(lcd_w() / 2, 326, &dt_font_body, C_BAD, C_BG, 1, TR("Restarted after a hang: please report it", "Reštart po zamrznutí: prosím, nahláste to")); wait = 1; }
+  usb_start();                              // from the TCXO's clock, so only once it runs
   delay_ms(wait ? 3000 : 600);
 
   if (load_properties(0)) {                 // like NanoVNA-D: start on the first saved calibration, if there is one
@@ -618,5 +624,6 @@ int main(void) {
     if (completed) redraw_request |= REDRAW_PLOT;
     redraw_request |= REDRAW_BATTERY;
     if (dt_ui_draw(redraw_request)) redraw_request = 0;
+    usb_service();
   }
 }

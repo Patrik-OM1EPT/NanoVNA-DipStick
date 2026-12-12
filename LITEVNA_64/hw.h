@@ -21,7 +21,9 @@
 #include <stdint.h>
 #include "dt_gfx.h"                         /* the fonts, and dt_glyph_next() for UTF-8 text */
 
+#ifndef REG                                /* usb_test.c points it at memory of its own */
 #define REG(a)   (*(volatile uint32_t *)(a))
+#endif
 #define REG16(a) (*(volatile uint16_t *)(a))
 
 /* Pins: port * 16 + pin (AetherVNA's map, NOTES.md there) */
@@ -74,6 +76,7 @@ void delay_us(uint32_t us);
 void delay_ms(uint32_t ms);      /* feeds the watchdog */
 uint32_t now_ms(void);           /* call at least every 80 seconds */
 void enter_bootloader(void);     /* Zeenko's update mode; waits for the jog to be let go first */
+void chip_reset(void);           /* restart DipStick */
 int  boot_guard_tripped(void);   /* 1: the last reset was the watchdog's */
 
 /* Screen. Rotation: 0 landscape (480 x 320, touch calibration), 1 and 3 portrait (320 x 480). */
@@ -110,6 +113,18 @@ int jog_raw(void);
 /* Touch: 1 while pressed, with the raw 12-bit readings */
 int touch_raw(int *x, int *y);
 int bat_mv(void);                /* battery voltage in mV */
+
+/* USB (usb.c): a serial port speaking the NanoVNA shell. Polled: usb_poll() from the main
+   code's loops (delay_ms does it), at least every few milliseconds while a host talks. */
+void usb_start(void);            /* once the core runs from the TCXO */
+void usb_stop(void);             /* before a reset: the host sees a disconnect */
+void usb_poll(void);
+int  usb_connected(void);        /* configured by a host */
+const char *usb_line(void);      /* a command line received, or NULL */
+void usb_line_done(void);        /* after running it: the prompt, and the next line */
+void usb_putc(char c);
+void usb_puts(const char *s);
+void usb_flush(void);
 
 /* DipStick's settings and calibrations: the second flash bank, 2 KB sectors.
    Both return 1 when the flash reads back right. */

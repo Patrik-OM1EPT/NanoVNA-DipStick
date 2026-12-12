@@ -82,6 +82,7 @@ static void watchdog_start(void) {
 void wdt_feed(void) { WDT_CMD = 0xAAAA; }
 
 static void reset_into_bootloader(void) {
+  usb_stop();                            /* the host sees DipStick go, then finds the bootloader */
   REG(0x20000000 + 48 * 1024 - 4) = BOOTLOAD_MAGIC;
   REG(0x20000000 + 96 * 1024 - 4) = BOOTLOAD_MAGIC;
   SCB_AIRCR = 0x05FA0004;
@@ -129,7 +130,7 @@ uint32_t now_ms(void) {
 }
 void delay_ms(uint32_t ms) {
   uint32_t t0 = now_ms();
-  while (now_ms() - t0 < ms) wdt_feed();
+  while (now_ms() - t0 < ms) { wdt_feed(); usb_poll(); }
 }
 
 static void clocks_init(void) {
@@ -227,6 +228,12 @@ uint16_t adc_single(int ch) {
 /* Jog: left reads below about 0.8 V on the ladder; right is a plain low */
 int jog_raw(void) {
   return (adc_single(9) < 1000 ? JOG_L : 0) | (!pin_read(P_JOG_RIGHT) ? JOG_R : 0);
+}
+
+void chip_reset(void) {
+  usb_stop();                            /* the host sees DipStick go, then come back */
+  SCB_AIRCR = 0x05FA0004;
+  for (;;) {}
 }
 
 void enter_bootloader(void) {

@@ -127,7 +127,8 @@ and with the 50 ohm load about 1.0.
 
 Yes, over USB, as with the stock firmware. On the H4, builds before DT-1.10
 froze when a PC program asked for a sweep: update if yours does. On the F V2
-there is no USB connection to PC programs yet.
+there is no USB connection to PC programs yet. On the LiteVNA 64 it works from
+V0.3, for port 1 (S11) only.
 
 ## Can it measure my radio's power, or field strength?
 

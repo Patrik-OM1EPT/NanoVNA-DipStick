@@ -1,5 +1,20 @@
 # Dude Tested firmware changelog
 
+## DipStick for the LiteVNA 64, V0.3 (experimental, not yet run on a unit)
+- **USB**: the unit shows up on a computer as a serial port, the same kind every NanoVNA
+  firmware uses (0483:5740; no driver needed on Windows 10 and later), and answers the
+  NanoVNA shell commands PC programs use: `info`, `version`, `sweep`, `scan` (with the
+  output mask), `frequencies`, `data`, plus `cal` and `reset` / `reset dfu`. NanoVNA-Saver
+  and NanoVNA-App can read sweeps and save them as Touchstone files.
+- Port 1 only (S21 reads 0), 50 kHz to 3 GHz, up to 401 points. A PC sweep runs between
+  the screen's own points, with the calibration that covers its range, so the screen goes
+  on as it was.
+- The driver is AetherVNA's, which has run on the LiteVNA 64, adapted: always clocked from
+  the TCXO, and replies that nobody reads are dropped after 300 ms instead of stopping
+  the screen.
+- `make -C LITEVNA_64 test` now also plays NanoVNA-Saver against the driver and the shell
+  on the PC: enumeration, finding the unit, every command, 401-point sweeps, flow control.
+
 ## DipStick for the LiteVNA 64, V0.2 (experimental, not yet run on a unit)
 - **Five new tools under Advanced**, LiteVNA only (it has the room): each measures live.
   - **Matching**: the L-network (a coil and a capacitor) that brings an antenna to 1:1 at
@@ -19,8 +34,7 @@
 - The simulator checks each tool on a simulated part (a choke, a coax stub, a tuned
   circuit near a loop, a coil, a capacitor, low and high impedance antennas): every
   L-network it offers brings the antenna to SWR under 1.05.
-- Not yet: USB, and so no exporting results; the microSD slot is not used either. These
-  need the unit itself to develop against, once V0.2 has run on one.
+- Not yet: USB (in V0.3), and the microSD slot.
 
 ## Slovak language (H4, F V2, F V3, LiteVNA 64; not yet in a release)
 - **Settings → Language / Jazyk** switches every DipStick screen between English and

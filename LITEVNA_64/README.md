@@ -17,7 +17,7 @@ calibration, storage and controls on top, the way the NanoVNA-F V2 port does.
 and controls pass the simulator, and the measurement code is AetherVNA's,
 which works on AetherVNA's own unit (hardware revision 2: AT32F403A, MS5351M,
 two MAX2871). DipStick on a real unit has not been tried yet. The current build
-is **V0.2**.
+is **V0.3**.
 
 Working, by design: Antenna Check, Multi-band Scan, Tune Mode, Cable Check,
 Coax Test, the charts, the open / short / load calibration wizard, saved
@@ -38,9 +38,27 @@ The LiteVNA has room the other models don't, so it has five more tools under
 
 Each has a help page: tap its title.
 
-Not yet: USB (the unit does not show up on a computer while DipStick runs),
-brightness control (the backlight is full on), PORT 2 (S21), the microSD slot,
-and frequencies above 3 GHz (see *Range* below).
+## USB: PC programs (from V0.3)
+
+Plugged into a computer, the unit shows up as a serial port (COM port on
+Windows, `/dev/ttyACM0` on Linux), the same kind every NanoVNA firmware uses
+(USB ID 0483:5740). Windows 10 and later need no driver. **NanoVNA-Saver** and
+**NanoVNA-App** connect to it as a NanoVNA: they can read sweeps, show them
+and **save them as Touchstone files** (`.s1p`) for other programs or a forum
+post. The screen goes on as usual while a PC is connected.
+
+- Port 1 (S11) only: S21 reads 0.
+- 50 kHz to 3 GHz, up to 401 points a sweep.
+- The PC's sweeps use the calibration on the screen if it covers their range,
+  otherwise the saved one that covers it most closely, otherwise none: calibrate
+  on the unit first, over the range you'll sweep from the PC.
+- In a terminal (115200 baud, any settings work), the commands are `help`,
+  `info`, `version`, `sweep`, `scan`, `frequencies`, `data`, `cal` (which
+  calibration a sweep uses), and `reset` (`reset dfu` starts Zeenko's update
+  mode, so the unit can be updated without the jog).
+
+Not yet: brightness control (the backlight is full on), PORT 2 (S21), the
+microSD slot, and frequencies above 3 GHz (see *Range* below).
 
 ## Installing, and going back
 
@@ -118,13 +136,16 @@ Please open an issue with what you saw. Most useful:
 - Do the start screen or the menus show any red warnings?
 - The tools: does **Coil / Capacitor** read a part you know the value of? Does
   **Matching** with the 50 ohm load fitted say nothing is needed?
+- USB: does a COM port appear when it's plugged in? Does NanoVNA-Saver connect
+  and show the same SWR as the screen? If the port doesn't appear, Device
+  Manager's error for it (or `dmesg` on Linux) helps.
 
 ## Building
 
 Needs only `arm-none-eabi-gcc` (with newlib-nano):
 
     make -C LITEVNA_64          # build/LiteVNA64_DipStick-<version>.bin
-    make -C LITEVNA_64 test     # the jog gestures, on this PC
+    make -C LITEVNA_64 test     # the jog gestures and the USB shell, on this PC
 
 The simulator runs the shared screens as this build draws them:
 
@@ -139,8 +160,12 @@ The simulator runs the shared screens as this build draws them:
 | `hw.c` | Board support: start-up, clock, watchdog, pins, screen, touch, battery, flash (mostly from AetherVNA) |
 | `rf.c` | Signal source and receiver: MS5351M and MAX2871 tuning, coherent sampling (from AetherVNA) |
 | `jog.h` | What clicks and holds of the jog mean; `jog_test.c` checks it |
+| `usb.c` | USB serial port (CDC-ACM), polled (from AetherVNA) |
+| `shell.c` | The NanoVNA shell commands PC programs use; `usb_test.c` plays NanoVNA-Saver against `usb.c` and it, including enumeration |
 
 No interrupts and no RTOS: one loop sweeps, reads the jog and touch, and draws.
+USB is polled from it, between sweep points and while the screen is drawn, and
+a command from the PC runs between two of the screen's sweep points.
 
 ## Hardware notes
 

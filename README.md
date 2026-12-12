@@ -119,12 +119,13 @@ firmware can always go back on. It stands on
 open firmware for the LiteVNA 64, which worked out the board and wrote the
 signal and receiver code this port uses.
 
-The current build, **V0.2**, has not yet run on a LiteVNA. The jog's push can't
+The current build, **V0.3**, has not yet run on a LiteVNA. The jog's push can't
 be read by the firmware, so on this unit you **hold the jog right** to open
 and **hold it left** to go back. It measures to 3 GHz for now, reflection
 (port 1) only. It also has five tools the other models don't: an L-network
 matching helper, stub cutting, a choke test, a dip meter and a coil / capacitor
-meter. Read [its README](LITEVNA_64/README.md) before trying it.
+meter. Over USB, NanoVNA-Saver and NanoVNA-App can read its sweeps (port 1).
+Read [its README](LITEVNA_64/README.md) before trying it.
 
 ## Other hardware: NanoVNA V2_2 (unofficial port)
 
