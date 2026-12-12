@@ -192,7 +192,13 @@ static void lcd_bulk(int x, int y, int w, int h) {
 //------------------------------------------------------------------------------
 // Simulated world: an antenna (sum of series-RLC resonances) and the cal parts
 //------------------------------------------------------------------------------
-enum { PART_ANTENNA, PART_OPEN, PART_SHORT, PART_LOAD, PART_NOTHING, PART_CABLE };
+enum { PART_ANTENNA, PART_OPEN, PART_SHORT, PART_LOAD, PART_NOTHING, PART_CABLE, PART_LC, PART_CHOKE, PART_LOOP };
+// PART_LC: R + coil + capacitor in series (lc_c 0: no capacitor, lc_l 0: no coil)
+static double lc_r = 0.5, lc_l = 1.2e-6, lc_c = 0;
+// PART_CHOKE: a common-mode choke, R, L and C in parallel
+static double ch_r = 6000, ch_l = 30e-6, ch_c = 8e-12;
+// PART_LOOP: a 2-turn loop (lp_l) coupled (lp_k) to a tuned circuit at lp_fr with quality lp_q
+static double lp_l = 0.3e-6, lp_k = 0.15, lp_fr = 7.05e6, lp_q = 100, lp_l2 = 2e-6;
 // Cable on PORT 1: length, velocity factor, far end (+1 open, -1 short, 0.1 an antenna), loss k*sqrt(MHz) dB per 10 m
 static double cab_len = 10, cab_vf = 0.78, cab_end = 1, cab_k = 0.05, cab_z0 = 50; static int cab_disp;
 static int attached = PART_ANTENNA;
@@ -205,8 +211,17 @@ static double complex antenna_gamma(double f) {
   double complex z = 1.0 / y;
   return (z - 50) / (z + 50);
 }
+static double complex z_gamma(double complex z) { return (z - 50) / (z + 50); }
 static double complex part_gamma(int part, double f) {
+  double w = 2 * M_PI * f;
   switch (part) {
+    case PART_LC: return z_gamma(lc_r + I * w * lc_l + (lc_c > 0 ? 1.0 / (I * w * lc_c) : 0));
+    case PART_CHOKE: return z_gamma(1.0 / (1.0 / ch_r + 1.0 / (I * w * ch_l) + I * w * ch_c));
+    case PART_LOOP: {
+      double c2 = 1.0 / (pow(2 * M_PI * lp_fr, 2) * lp_l2), r2 = 2 * M_PI * lp_fr * lp_l2 / lp_q, m = lp_k * sqrt(lp_l * lp_l2);
+      double complex z2 = r2 + I * w * lp_l2 + 1.0 / (I * w * c2);
+      return z_gamma(0.3 + I * w * lp_l + (w * m) * (w * m) / z2);
+    }
     case PART_OPEN: case PART_NOTHING: return 1;
     case PART_SHORT: return -1;
     case PART_LOAD: return 0;
@@ -322,7 +337,7 @@ static void sim_flash_write(const void *buf) { memcpy(fake_flash, buf, DT_RESULT
 // Test driver
 //------------------------------------------------------------------------------
 static int fails, shot_n;
-static const char *view_name[] = {"MENU", "CHECK", "MULTI", "GROUPS", "BANDS", "CAL_SETUP", "CAL_STEP", "CAL_DONE", "SETTINGS", "ABOUT", "SAVED", "TUNE", "KEYPAD", "CHART", "CABLE", "HELP", "CABLE_TBL", "COAXT", "ADV"};
+static const char *view_name[] = {"MENU", "CHECK", "MULTI", "GROUPS", "BANDS", "CAL_SETUP", "CAL_STEP", "CAL_DONE", "SETTINGS", "ABOUT", "SAVED", "TUNE", "KEYPAD", "CHART", "CABLE", "HELP", "CABLE_TBL", "COAXT", "ADV", "TOOL"};
 
 static void loop_once(void) {           // one pass of the firmware's main loop
   sim_sweep();
@@ -470,6 +485,46 @@ static void lang_screens(int sk) {
   U.cx_len10 = 50; lang_snap("coaxt_result_oddvf", 0);
   U.cx_z0 = 0; lang_snap("coaxt_result_none", sk);
   U.cx_step = 0; U.cx_len10 = 0;
+#ifdef DT_LITEVNA
+  // The LiteVNA tools, each in its states
+  { int a0 = attached;
+    attached = PART_ANTENNA; res[0] = (typeof(res[0])){14.05e6, 20, 8}; n_res = 1;
+    dt_tool_open(T_MATCH); loop_once(); lang_snap("tool_match", sk);
+    TL.sol = 1; U.dirty = true; lang_snap("tool_match_2", sk); TL.sol = 2; lang_snap("tool_match_3", 0); TL.sol = 3; lang_snap("tool_match_4", 0); TL.sol = 0;
+    res[0].rr = 120; dt_tool_apply(); loop_once(); lang_snap("tool_match_high_r", sk);
+    res[0].rr = 50; res[0].q = 0.01; dt_tool_apply(); loop_once(); lang_snap("tool_match_matched", sk);
+    attached = PART_NOTHING; dt_tool_apply(); loop_once(); lang_snap("tool_match_open", 0);
+    TL.have = 0; lang_snap("tool_match_busy", 0);
+    TL.f[T_MATCH] = 2400000000U; dt_tool_apply(); loop_once(); lang_snap("tool_match_nocal", sk);
+    res[0] = (typeof(res[0])){14.05e6, 60, 12};
+    attached = PART_CABLE; cab_end = 1; cab_z0 = 50; cab_vf = 0.66; cab_len = 299792458.0 * 0.66 / (4 * 14.0e6);
+    TL.f[T_STUB] = 14200000; dt_tool_open(T_STUB); loop_once(); lang_snap("tool_stub_long", sk);
+    cab_len = 299792458.0 * 0.66 / (4 * 14.2e6); dt_tool_apply(); loop_once(); lang_snap("tool_stub_on", sk);
+    cab_len = 299792458.0 * 0.66 / (4 * 14.5e6); dt_tool_apply(); loop_once(); lang_snap("tool_stub_short", sk);
+    cab_len = 299792458.0 * 0.66 / (4 * 7.0e6); dt_tool_apply(); loop_once(); lang_snap("tool_stub_far_long", sk);
+    cab_len = 299792458.0 * 0.66 / (4 * 30e6); dt_tool_apply(); loop_once(); lang_snap("tool_stub_far_short", 0);
+    DT_CFG_FLAGS ^= DT_FLAG_METRES; lang_snap("tool_stub_units", 0); DT_CFG_FLAGS ^= DT_FLAG_METRES;
+    for (int t = 1; t < DT_STUB_TYPES; t++) { TL.s_type = t; dt_tool_apply(); loop_once(); snprintf(n, sizeof n, "tool_stub_type%d", t); lang_snap(n, 0); }
+    TL.s_type = 0; TL.f[T_STUB] = 2400000000U; dt_tool_apply(); loop_once(); lang_snap("tool_stub_nocal", sk); TL.f[T_STUB] = 14200000;
+    attached = PART_CHOKE; dt_tool_open(T_CHOKE); loop_once(); lang_snap("tool_choke", sk);
+    ch_r = 20000; ch_l = 200e-6; ch_c = 3e-12; dt_tool_apply(); loop_once(); lang_snap("tool_choke_good", sk);
+    ch_r = 6000; ch_l = 30e-6; ch_c = 8e-12;
+    attached = PART_NOTHING; dt_tool_apply(); loop_once(); lang_snap("tool_choke_open", sk);
+    TL.have = 0; lang_snap("tool_choke_busy", 0);
+    attached = PART_LOOP; dt_tool_open(T_DIP); loop_once(); lang_snap("tool_dip", sk);
+    dt_dip_zoom(); loop_once(); lang_snap("tool_dip_zoom", sk); dt_dip_zoom();
+    attached = PART_LC; loop_once(); lang_snap("tool_dip_none", sk);
+    TL.d_range = 3; dt_tool_apply(); loop_once(); lang_snap("tool_dip_nocal", 0); TL.d_range = 0;
+    attached = PART_LC; lc_r = 0.5; lc_l = 1.2e-6; lc_c = 0; dt_tool_open(T_LC); loop_once(); lang_snap("tool_lc_coil", sk);
+    lc_l = 0; lc_c = 220e-12; dt_tool_apply(); loop_once(); lang_snap("tool_lc_cap", sk);
+    lc_c = 2e-12; dt_tool_apply(); loop_once(); lang_snap("tool_lc_too_large", sk);
+    lc_l = 5e-9; lc_c = 0; dt_tool_apply(); loop_once(); lang_snap("tool_lc_too_small", 0);
+    lc_l = 1e-6; lc_r = 80; dt_tool_apply(); loop_once(); lang_snap("tool_lc_lossy", sk);
+    lc_r = 0.5; TL.f[T_LC] = 144000000; dt_tool_apply(); loop_once(); lang_snap("tool_lc_nocal", 0); TL.f[T_LC] = 7000000;
+    for (int t = 0; t < T_COUNT; t++) { TL.tool = t; U.help_from = V_TOOL; dt_go(V_HELP, 0); snprintf(n, sizeof n, "help_tool%d", t); lang_snap(n, sk); }
+    dt_go(V_MENU, 0);
+    attached = a0; }
+#endif
   // Saved results, About, and every help page
   dt_go(V_SAVED, 0); lang_snap("saved", sk);
   dt_go(V_ABOUT, 0); lang_snap("about", sk); U.about_taps = 5; lang_snap("about_stamp", 0);
@@ -533,6 +588,116 @@ static int dt_sim_v2(void) {
 // V2_2 build, and draws the screens at the H4's size (the LiteVNA's 480 x 320 panel).
 //------------------------------------------------------------------------------
 static void lv_snap(const char *name) { dt_build_model(); dt_render(); expect(name, !dt_gfx_overflow()); shot(name); }
+
+// The Z an L-network turns the antenna into: the series part, then the part to ground
+static double complex lnet_z(const dt_lnet_t *o, double complex zl, double f) {
+  double w = 2 * M_PI * f;
+  double complex zs = o->ser_kind == 1 ? I * w * o->ser : o->ser_kind == 2 ? 1.0 / (I * w * o->ser) : 0;
+  double complex ys = o->sh_kind == 2 ? I * w * o->sh : o->sh_kind == 1 ? 1.0 / (I * w * o->sh) : 0;
+  if (o->sch == 1) return zs + 1.0 / (1.0 / zl + ys);     // to ground across the antenna, then in line
+  return 1.0 / (1.0 / (zl + zs) + ys);                    // in line, then to ground across the radio
+}
+
+// The tools under Advanced, each on a simulated part
+static void lv_tools(void) {
+  char b[96];
+  printf("Tools\n");
+  dt_go(V_ADV, 0); dt_build_model();
+  expect("Advanced lists nine entries, the tools last", M.n_items == 9 && !strcmp(M.items[A_MATCH].label, "Matching") && !strcmp(M.items[A_LC].label, "Coil / Capacitor"));
+  lv_snap("lv_adv");
+
+  // Matching: every network the tool offers brings the antenna to 50 ohm
+  attached = PART_ANTENNA; res[0] = (typeof(res[0])){14.05e6, 20, 8}; n_res = 1;
+  dt_select_band(5); dt_band = 5; dt_target_freq = 14200000;
+  dt_go(V_ADV, A_MATCH); dt_select(); loop_once();
+  expect_view(V_TOOL, -1);
+  expect("Matching starts at the Antenna Check target", TL.tool == T_MATCH && TL.f[T_MATCH] == 14200000);
+  lv_snap("lv_match");
+  for (int rr = 0; rr < 3; rr++) {
+    static const double rrs[3] = {20, 120, 8};
+    res[0].rr = rrs[rr]; dt_tool_apply(); loop_once();
+    double complex zl = 1.0 / (1.0 / (res[0].rr + I * res[0].rr * res[0].q * (14.2e6 / res[0].fr - res[0].fr / 14.2e6)));
+    dt_lnet_t nets[4]; int nn = dt_lnets(TL.r, TL.x, 50, 14200000, nets), ok = nn > 0, lp = 0;
+    for (int i = 0; i < nn; i++) {
+      double complex z = lnet_z(&nets[i], zl, 14.2e6);
+      if (cabs((z - 50) / (z + 50)) > 0.02) ok = 0;
+    }
+    lp = nn && nets[0].ser_kind != 2 && nets[0].sh_kind != 1;
+    snprintf(b, sizeof b, "Matching %.0f + j%.0f ohm: %d networks, each to 50 ohm (SWR < 1.05), low-pass first", creal(zl), cimag(zl), nn);
+    expect(b, ok && lp);
+  }
+  dt_build_model();
+  expect("...and the drawing shows two parts", M.tl.sch && M.tl.ser_kind && M.tl.sh_kind && M.tl.ser_val && M.tl.sh_val);
+  jog(1); expect("the jog shows the next network", TL.sol == 1);
+  push(); expect_view(V_KEYPAD, -1);
+  strcpy(U.kp, "7.1"); key(2); expect("the keypad sets Matching's frequency and comes back", U.view == V_TOOL && TL.f[T_MATCH] == 7100000);
+  push(); key(0); expect("BACK on the keypad comes back to the tool unchanged", U.view == V_TOOL && TL.f[T_MATCH] == 7100000);
+  long_push(); expect_view(V_ADV, A_MATCH);
+  expect("...and leaving puts the band's sweep back", frequency0 < frequency1 && sweep_points == 201);
+  res[0] = (typeof(res[0])){14.05e6, 60, 12};
+
+  // Stub: a quarter wave of RG-58 cut for 14.0 MHz, wanted at 14.2: about 5 cm too long
+  attached = PART_CABLE; cab_end = 1; cab_z0 = 50; cab_vf = 0.66; cab_disp = 0; cab_k = 0.05;
+  cab_len = 299792458.0 * 0.66 / (4 * 14.0e6);
+  DT_CFG_FLAGS |= DT_FLAG_METRES;
+  dt_go(V_ADV, A_STUB); dt_select(); TL.f[T_STUB] = 14200000; dt_tool_apply(); loop_once(); dt_build_model();
+  double want = cab_len - 299792458.0 * 0.66 / (4 * 14.2e6);
+  snprintf(b, sizeof b, "Stub: resonance found at %.4f MHz (14.0000), cut off %s %s (%.1f cm)", TL.s_fr / 1e6, M.tl.card_value ? M.tl.card_value : "-", M.tl.card_unit ? M.tl.card_unit : "", want * 100);
+  expect(b, fabs(TL.s_fr - 14.0e6) < 20e3 && M.tl.card_value && fabs(atof(M.tl.card_value) - want * 100) < 0.5);
+  lv_snap("lv_stub");
+  cab_len -= want; dt_tool_apply(); loop_once(); dt_build_model();
+  expect("...cut to length it says On frequency", M.tl.card_text && !strcmp(M.tl.card_text, "On frequency"));
+  TL.s_type = DT_STUB_Q_SHORT; cab_end = -1; cab_len = 299792458.0 * 0.66 / (4 * 14.0e6); dt_tool_apply(); loop_once();
+  expect("a shorted quarter wave is found by its high impedance", fabs(TL.s_fr - 14.0e6) < 20e3);
+  TL.s_type = DT_STUB_H_OPEN; cab_end = 1; cab_len = 2 * 299792458.0 * 0.66 / (4 * 14.0e6); dt_tool_apply(); loop_once();
+  expect("an open half wave too", fabs(TL.s_fr - 14.0e6) < 20e3);
+  TL.s_type = 0;
+  { int c0 = DT_COAX_IDX; key(2); expect("COAX steps the cable type (shared with Cable Check)", DT_COAX_IDX == (c0 + 1) % DT_COAX_COUNT);
+    dt_coax_set(c0); }
+  DT_CFG_FLAGS &= ~DT_FLAG_METRES;
+  long_push();
+
+  // Choke: 30 uH with 8 pF across it: weak on 160m, good around its 10 MHz resonance
+  attached = PART_CHOKE;
+  dt_go(V_ADV, A_CHOKE); dt_select(); loop_once(); dt_build_model();
+  expect("Choke: lowest on 160m, rated WEAK", M.tl.verdict && !strcmp(M.tl.verdict, "WEAK") && strstr(M.tl.verdict_sub, "160m"));
+  expect("...one value per HF band, 30m good", M.tl.grid_n == 10 && M.tl.grid_color[4] == DT_TC_GOOD);
+  lv_snap("lv_choke");
+  tap(160, 300); expect("tapping the chart moves the marker", TL.mk_set);
+  attached = PART_NOTHING; dt_tool_apply(); loop_once(); dt_build_model();
+  expect("nothing on PORT 1 is not called a perfect choke", M.tl.card_text && strstr(M.tl.card_text, "Nothing"));
+  long_push();
+
+  // Dip meter: a loop near a circuit tuned to 7.05 MHz
+  attached = PART_LOOP;
+  dt_go(V_ADV, A_DIP); dt_select(); loop_once(); dt_build_model();
+  snprintf(b, sizeof b, "Dip meter: dip at %.3f MHz (7.050), %.1f dB, Q %.0f", TL.d_f / 1e6, TL.d_depth, TL.d_q);
+  expect(b, fabs((double)TL.d_f - 7.05e6) < 0.2e6 && TL.d_depth > 0.3f);
+  lv_snap("lv_dip");
+  push(); loop_once();
+  snprintf(b, sizeof b, "...ZOOM narrows the sweep and finds it closer: %.4f MHz", TL.d_f / 1e6);
+  expect(b, TL.d_zoom && frequency1 - frequency0 < 3500000 && fabs((double)TL.d_f - 7.05e6) < 30e3);
+  lv_snap("lv_dip_zoom");
+  attached = PART_LC; lc_l = 0.3e-6; lc_c = 0; loop_once();
+  expect("...and a loop alone shows no dip", !TL.d_f);
+  long_push();
+
+  // Coil / capacitor at 7 MHz
+  attached = PART_LC; lc_r = 0.5; lc_l = 1.2e-6; lc_c = 0;
+  dt_go(V_ADV, A_LC); dt_select(); push(); key(0); loop_once(); dt_build_model();
+  snprintf(b, sizeof b, "Coil: 1.20 uH reads %s %s", M.tl.card_value ? M.tl.card_value : "-", M.tl.card_unit ? M.tl.card_unit : "");
+  expect(b, M.tl.card_value && !strcmp(M.tl.card_value, "1.20") && !strcmp(M.tl.card_unit, DT_UMICRO "H"));
+  lv_snap("lv_lc_coil");
+  lc_l = 0; lc_c = 220e-12; dt_tool_apply(); loop_once(); dt_build_model();
+  snprintf(b, sizeof b, "Capacitor: 220 pF reads %s %s", M.tl.card_value ? M.tl.card_value : "-", M.tl.card_unit ? M.tl.card_unit : "");
+  expect(b, M.tl.card_value && !strcmp(M.tl.card_value, "220") && !strcmp(M.tl.card_unit, "pF"));
+  key(1); expect("+ steps to the next common frequency", TL.f[T_LC] == 10100000);
+  key(0); key(0); expect(MINUS " steps back down", TL.f[T_LC] == 3500000);
+  lc_c = 2e-12; TL.f[T_LC] = 7000000; dt_tool_apply(); loop_once(); dt_build_model();
+  expect("2 pF at 7 MHz is too large to read: it says go higher", M.tl.card_sub && strstr(M.tl.card_sub, "higher"));
+  long_push(); expect_view(V_ADV, A_LC);
+  attached = PART_ANTENNA; lc_c = 0; lc_l = 1.2e-6;
+}
 static int dt_sim_lv(void) {
   printf("LV. LiteVNA 64 build\n");
   dt_ui_start(); loop_once();
@@ -585,6 +750,7 @@ static int dt_sim_lv(void) {
   expect("main menu help says how the jog works, and no starter calibrations",
          M.note && strstr(M.note, "Hold it right to open") && strstr(M.note, "hold it left to go back") && !strstr(M.note, "STARTER"));
 
+  lv_tools();
   lang_screens(0); lang_screens(1);
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;

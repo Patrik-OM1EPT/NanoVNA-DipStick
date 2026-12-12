@@ -19,7 +19,7 @@
  */
 #pragma once
 #include <stdint.h>
-#include "dt_fonts.h"
+#include "dt_gfx.h"                         /* the fonts, and dt_glyph_next() for UTF-8 text */
 
 #define REG(a)   (*(volatile uint32_t *)(a))
 #define REG16(a) (*(volatile uint16_t *)(a))

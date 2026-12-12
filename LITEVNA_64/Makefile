@@ -7,7 +7,7 @@ CC      = arm-none-eabi-gcc
 OBJCOPY = arm-none-eabi-objcopy
 SIZE    = arm-none-eabi-size
 HOSTCC ?= cc
-VERSION = V0.1
+VERSION = V0.2
 DEFS    = -DDT_V2 -DDT_LITEVNA
 CFLAGS  = -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -O2 -ffunction-sections -fdata-sections \
           -fno-strict-aliasing -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \

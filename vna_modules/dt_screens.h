@@ -28,6 +28,7 @@ enum {
   DT_SCR_CABLE,        // cable length, loss and far end
   DT_SCR_HELP,         // help text for a screen (note), paragraphs split by '\n'
   DT_SCR_COAXT,        // Coax Test: length, open, short, Z0 and VF
+  DT_SCR_TOOL,         // LiteVNA tools (dt_tools.c): a result card, rows, a chart or a drawing, a note
 };
 
 enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_COUNT };
@@ -68,6 +69,44 @@ typedef struct {
   uint8_t value_warn;    // draw value in the "warn" color
   uint8_t stars;         // 1-5: star rating drawn left of the value, 0 none
 } dt_item_t;
+
+#ifdef DT_LITEVNA
+// One LiteVNA tool screen (matching, stub, choke, dip meter, coil and capacitor): built by
+// dt_tools.c, drawn by build_tool(). Colors: DT_TC_*.
+enum { DT_TC_TEXT = 0, DT_TC_ACCENT, DT_TC_GOOD, DT_TC_WARN, DT_TC_MUTED, DT_TC_STRONG };
+#define DT_TOOL_ROWS 5
+#define DT_TOOL_GRID 10
+typedef struct {
+  const char *card_label;      // small, top of the card
+  const char *card_value;      // digits for the huge font, or NULL
+  const char *card_unit;       // after the digits, big font
+  const char *card_text;       // big-font words when there is no number
+  const char *card_sub;        // one body line under card_text
+  uint8_t card_color;
+  const char *verdict;         // right of the card, e.g. "GOOD"
+  const char *verdict_sub;     // small line under it
+  uint8_t verdict_color;
+  struct { const char *label, *value; uint8_t color; } rows[DT_TOOL_ROWS];
+  uint8_t n_rows;
+  // chart (n >= 2): values in v[], on a log scale from lo to hi if log, else linear;
+  // a dashed line at `line` (0 = none) with line_label; marker at sample mk (-1 none)
+  uint8_t n, log;
+  float v[DT_CHART_MAX];
+  float lo, hi, line;
+  const char *line_label;
+  int16_t mk;
+  uint32_t f0, f1;
+  // L-network drawing: sch 1 = part to ground on the antenna side, 2 = on the radio side;
+  // kinds 0 none, 1 coil, 2 capacitor
+  uint8_t sch, ser_kind, sh_kind;
+  const char *ser_val, *sh_val;
+  // two-column table (choke: |Z| on each HF band)
+  uint8_t grid_n;
+  const char *grid_lbl[DT_TOOL_GRID], *grid_val[DT_TOOL_GRID];
+  uint8_t grid_color[DT_TOOL_GRID];
+  const char *note;
+} dt_tool_model_t;
+#endif
 
 typedef struct {
   uint8_t screen, theme;
@@ -152,6 +191,9 @@ typedef struct {
   uint8_t cal_band_n;
   // about
   const char *version;
+#ifdef DT_LITEVNA
+  dt_tool_model_t tl;
+#endif
 } dt_model_t;
 
 // Build the display list for the model's screen (call dt_gfx_render after)
@@ -180,6 +222,12 @@ int dt_coax_hit(const dt_model_t *m, int x, int y);
 #define DT_CHART_PH   270
 // Sample nearest a touch on the chart, or -1
 int dt_chart_hit(const dt_model_t *m, int x, int y);
+#ifdef DT_LITEVNA
+// Tool screens: the card, then the rows (DT_CHECK_ROW_H each), then the chart, if any
+#define DT_TOOL_CARD_H 100
+#define DT_TOOL_ROWS_Y (DT_STATUS_H + DT_TOOL_CARD_H)
+int dt_tool_chart_hit(const dt_model_t *m, int x, int y);   // chart sample under a touch, or -1
+#endif
 
 // Frequency keypad: 3 x 4 grid of 1-9, ".", 0, backspace
 #define DT_KP_LEN     10

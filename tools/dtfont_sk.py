@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Slovak letters for the DipStick fonts: dt_fonts_sk.c (and dt_fonts_sk_x15.c for the F V2).
+"""Slovak letters (and the micro sign) for the DipStick fonts: dt_fonts_sk.c (and dt_fonts_sk_x15.c for the F V2).
 
 The base fonts (dt_fonts.c, made by dtfont.py) stay as they are: DipStick Lite links them and
 has no room to spare. Each font that Slovak text uses gets a companion here holding only the
@@ -21,11 +21,12 @@ import dtfont
 
 SK_LOWER = 'áäčďéíĺľňóôŕšťúýž'
 SK_UPPER = 'ÁÄČĎÉÍĹĽŇÓÔŔŠŤÚÝŽ'
-SK = SK_LOWER + SK_UPPER
+SYM = 'µ'                              # micro sign, for µH and µF (the LiteVNA's coil and capacitor tools)
+SK = SK_LOWER + SK_UPPER + SYM
 
 # name of the base font it goes with, letters it holds (the rest are blank)
 FONTS = [
-    ('dt_font_title', SK),
+    ('dt_font_title', SK_LOWER + SK_UPPER),
     ('dt_font_big', SK),
     ('dt_font_body', SK),
     ('dt_font_bodyb', SK_UPPER),       # like its base font: capitals only (keys, headings)

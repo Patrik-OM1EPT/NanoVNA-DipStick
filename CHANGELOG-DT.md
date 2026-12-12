@@ -1,5 +1,27 @@
 # Dude Tested firmware changelog
 
+## DipStick for the LiteVNA 64, V0.2 (experimental, not yet run on a unit)
+- **Five new tools under Advanced**, LiteVNA only (it has the room): each measures live.
+  - **Matching**: the L-network (a coil and a capacitor) that brings an antenna to 1:1 at
+    one frequency, drawn as a picture of where each part goes. Starts at the Antenna Check
+    target; the jog or OTHER steps through the other ways, a low-pass one first.
+  - **Cut a Stub**: how long to cut a 1/4 or 1/2 wave piece of coax (far end open or
+    shorted), from the coax chosen in Cable Check. Connect the piece and it shows where it
+    resonates and how much more to cut off, until ON FREQUENCY.
+  - **Choke Test**: a common-mode choke's impedance on every HF band, rated good (over
+    1 kΩ), OK (500 Ω) or weak, with a chart.
+  - **Dip Meter**: a small loop on PORT 1 finds the resonance of a trap or tuned circuit
+    nearby: frequency, depth and a rough Q. ZOOM looks closer.
+  - **Coil / Capacitor**: L or C at a frequency you pick, with Q, and which way to change
+    the frequency when a part is too small or too large to read there.
+- The start-up, update-mode, error and touch calibration screens are in Slovak too.
+- The start screen is drawn the way Settings → Screen says, not always the default way up.
+- The simulator checks each tool on a simulated part (a choke, a coax stub, a tuned
+  circuit near a loop, a coil, a capacitor, low and high impedance antennas): every
+  L-network it offers brings the antenna to SWR under 1.05.
+- Not yet: USB, and so no exporting results; the microSD slot is not used either. These
+  need the unit itself to develop against, once V0.2 has run on one.
+
 ## Slovak language (H4, F V2, F V3, LiteVNA 64; not yet in a release)
 - **Settings → Language / Jazyk** switches every DipStick screen between English and
   Slovak (slovenčina): menus, keys, notes, warnings and the help pages. It is the first
@@ -11,8 +33,8 @@
 - The letters with accents come from the same font as the rest (Atkinson Hyperlegible),
   so they read the same. ĺ and Ĺ, which that font lacks, are put together from l and
   the accent of á.
-- Still in English: the touch calibration screen, and on the F V2 and LiteVNA 64 the
-  start-up, update-mode and error screens. DipStick Lite (2.8" H) stays English: it has
+- Still in English: the touch calibration screen, and on the F V2 the start-up,
+  update-mode and error screens (the LiteVNA 64 has them in Slovak from V0.2). DipStick Lite (2.8" H) stays English: it has
   no room and draws with the H's own font.
 - The simulator now goes through every screen in every state in both languages and fails
   if any text runs into other text or off the screen, or if a letter is missing from the

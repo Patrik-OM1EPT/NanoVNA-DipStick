@@ -55,6 +55,8 @@ void dt_bits(int x, int y, const uint8_t *bits, int n, int stride, int scale, dt
 // Text: y is the top of the font's line box; x is the anchor for the alignment
 void dt_text(int x, int y, const dt_font_t *f, dt_color_t c, int align, const char *s);
 int  dt_text_width(const dt_font_t *f, const char *s);
+// The glyph at *sp (a Slovak letter's from its companion font, which *fp then points to), moving *sp past it
+const dt_glyph_t *dt_glyph_next(const dt_font_t **fp, const char **sp);
 // Copy a string into the frame's text pool (for strings built on the stack)
 const char *dt_strdup(const char *s);
 

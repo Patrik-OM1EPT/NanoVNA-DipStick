@@ -46,7 +46,7 @@ void lcd_set_flip(bool flip);
 #define DT_THEME_SK      0x08
 #define DT_COAX_IDX      ((DT_CFG_THEME >> 4) % DT_COAX_COUNT)
 
-enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_KEYPAD, V_CHART, V_CABLE, V_HELP, V_CABLE_TBL, V_COAXT, V_ADV };
+enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_KEYPAD, V_CHART, V_CABLE, V_HELP, V_CABLE_TBL, V_COAXT, V_ADV, V_TOOL };
 
 // Main menu entries
 // Cable Check coax types: velocity factor (typical; foam and solid versions differ)
@@ -78,10 +78,15 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 // The main menu holds what a first-time user needs. Charts and tests that go deeper sit one
 // level down, under Advanced, so new ones never crowd the first screen.
 enum { M_CHECK, M_MULTI, M_TUNE, M_CABLE, M_SAVED, M_CAL, M_SETTINGS, M_ADV, M_COUNT };
+#ifdef DT_LITEVNA
+// The LiteVNA has the room for more tools (dt_tools.c): in the same order as T_MATCH...
+enum { A_SWR, A_SMITH, A_RX, A_COAXT, A_MATCH, A_STUB, A_CHOKE, A_DIP, A_LC, A_COUNT };
+#else
 enum { A_SWR, A_SMITH, A_RX, A_COAXT, A_COUNT };
+#endif
 #define DT_VERSION "DT-1.14"      // shown on the About screen (H4 and V2 builds)
 #define DT_FV2_VERSION "V0.15"    // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
-#define DT_LV_VERSION "V0.1"      // the LiteVNA 64 port's own version (the same number is in LITEVNA_64/Makefile)
+#define DT_LV_VERSION "V0.2"      // the LiteVNA 64 port's own version (the same number is in LITEVNA_64/Makefile)
 #if defined(DT_FV2)
 #ifdef DT_FV3                     // NanoVNA-F V3: its own version number (the same number is in NANOVNA_F_V2/Makefile)
 #undef DT_FV2_VERSION
@@ -236,6 +241,12 @@ static const freq_t dt_tune_steps[] = {100, 1000, 10000, 100000, 1000000};
 #define DT_TUNE_STEPS (int)(sizeof dt_tune_steps / sizeof dt_tune_steps[0])
 
 static dt_model_t M;
+#ifdef DT_LITEVNA
+#define DT_UMICRO "\xc2\xb5"                     // µ in UTF-8 (dt_fonts_sk.c has it)
+static void dt_tool_model(void);                 // dt_tools.c, included further down
+static void dt_tool_swept(void);
+static void dt_tool_back(void);
+#endif
 static char dt_cal_name[16];
 static char dt_multi_txt[DT_MULTI_MAX][20];
 
@@ -290,12 +301,16 @@ static void dt_view_range(int b, freq_t *lo, freq_t *hi) {
 }
 
 static void dt_tune_leave(void);
+static void dt_kp_back(void);
 static int dt_sd_restore(uint8_t mark);
 static float dt_cx_len_m(void);
 static bool dt_cx_vf_ok(void);
 static void dt_go(uint8_t view, uint8_t sel) {
   if (view != U.view) DT_LOG("view %d -> %d", U.view, view);
   if (U.view == V_TUNE && view != V_TUNE && view != V_KEYPAD && view != V_HELP) dt_tune_leave();   // keypad and help stay in Tune Mode
+#ifdef DT_LITEVNA
+  if (U.view == V_TOOL && view != V_TOOL && view != V_KEYPAD && view != V_HELP) dt_tune_leave();   // the same for the tools
+#endif
   U.cab_pick = 0;
   U.vf_edit = 0;
   U.about_taps = 0;
@@ -429,7 +444,11 @@ static const char *const dt_menu_notes[] = {
   "Results you saved in Antenna Check. Lay one over a live sweep to see what changed.",
   "Step-by-step open, short and load calibration on PORT 1.",
   "Theme, brightness, screen orientation, jog direction, touch calibration and SD backup.",
+#ifdef DT_LITEVNA
+  "Charts, Coax Test and tools: matching, stubs, chokes, a dip meter, coils and capacitors.",
+#else
   "Charts across the band and Coax Test, for when you want more than the SWR number.",
+#endif
 };
 static const char *const dt_menu_notes_sk[] = {
   "Veľké SWR na vašom cieli, najlepšie SWR, šírka 2:1 a rada, či anténu skrátiť alebo predĺžiť.",
@@ -439,7 +458,11 @@ static const char *const dt_menu_notes_sk[] = {
   "Výsledky uložené v Kontrole antény. Porovnajte ich so živým meraním a uvidíte zmenu.",
   "Kalibrácia krok za krokom: OPEN, SHORT a LOAD na PORT 1.",
   "Jazyk, téma, jas, otočenie obrazovky, smer kolieska, kalibrácia dotyku a záloha na SD.",
+#ifdef DT_LITEVNA
+  "Grafy, Impedancia kábla a nástroje: prispôsobenie, úseky kábla, tlmivky, dipmeter, cievky a kondenzátory.",
+#else
   "Grafy v celom pásme a Impedancia kábla, keď chcete viac než číslo SWR.",
+#endif
 };
 _Static_assert(sizeof dt_menu_notes / sizeof dt_menu_notes[0] == M_COUNT, "one note per main menu entry");
 _Static_assert(sizeof dt_menu_notes_sk / sizeof dt_menu_notes_sk[0] == M_COUNT, "one Slovak note per main menu entry");
@@ -448,12 +471,26 @@ static const char *const dt_adv_notes[] = {
   "Impedance on the Smith chart, with the 2:1 circle and a marker.",
   "Resistance and reactance across the band, with a marker.",
   "A cable's impedance (Z0) from open and shorted readings, and its VF if you know the length.",
+#ifdef DT_LITEVNA
+  "The coil and capacitor that match an antenna to 1:1, with a picture of where they go.",
+  "How long to cut a quarter- or half-wave piece of coax, then how much more to cut off.",
+  "A common-mode choke's impedance on every HF band: good, OK or weak.",
+  "A wire loop on PORT 1 finds the resonance of a trap or tuned circuit nearby.",
+  "A coil's inductance or a capacitor's value at a frequency you pick.",
+#endif
 };
 static const char *const dt_adv_notes_sk[] = {
   "SWR v celom pásme so značkou. Koliesko ju posúva, ťuknutím do grafu skočí.",
   "Impedancia na Smithovom diagrame, s kruhom 2:1 a značkou.",
   "Odpor a reaktancia v celom pásme, so značkou.",
   "Impedancia kábla (Z0) z merania voľného a skratovaného konca, aj VF, ak poznáte dĺžku.",
+#ifdef DT_LITEVNA
+  "Cievka a kondenzátor, ktoré anténu prispôsobia na 1:1, s obrázkom, kam patria.",
+  "Koľko odrezať na štvrť- alebo polvlnový kus kábla, a potom koľko ešte ubrať.",
+  "Impedancia tlmivky proti súfázovému prúdu na každom pásme HF: dobrá, OK alebo slabá.",
+  "Slučka z drôtu na PORT 1 nájde rezonanciu odlaďovača alebo ladeného obvodu.",
+  "Indukčnosť cievky alebo kapacita kondenzátora pri frekvencii, ktorú zvolíte.",
+#endif
 };
 _Static_assert(sizeof dt_adv_notes / sizeof dt_adv_notes[0] == A_COUNT, "one note per Advanced entry");
 _Static_assert(sizeof dt_adv_notes_sk / sizeof dt_adv_notes_sk[0] == A_COUNT, "one Slovak note per Advanced entry");
@@ -555,7 +592,12 @@ static const char *dt_help_text_en(uint8_t view) {
   }
   return NULL;
 }
+#ifdef DT_LITEVNA
+static const char *dt_tool_help(void);
+static const char *dt_help_text(uint8_t view) { return view == V_TOOL ? dt_tool_help() : dt_lang ? dt_help_text_sk(view) : dt_help_text_en(view); }
+#else
 static const char *dt_help_text(uint8_t view) { return dt_lang ? dt_help_text_sk(view) : dt_help_text_en(view); }
+#endif
 
 static void dt_build_model(void) {
   dt_lang = (DT_CFG_THEME & DT_THEME_SK) != 0;
@@ -588,7 +630,11 @@ static void dt_build_model(void) {
     { static char cnt[16]; int n = dt_saved_count();
       if (n) { char *p = dt_fmt_uint(cnt, n); strcpy(p, TR(" saved", " uložené")); M.items[M_SAVED].value = cnt; }
       else M.items[M_SAVED].value = TR("none", "žiadne"); }
+#ifdef DT_LITEVNA
+    M.items[M_ADV].value = TR("charts, tools", "grafy, nástroje");
+#else
     M.items[M_ADV].value = TR("charts, coax", "grafy, kábel");
+#endif
     M.items[M_CAL].value = !any_cal ? TR("START HERE", "ZAČNITE TU") : dt_cal_state() == 1 ? "OK" : TR("NEEDED", "TREBA");
     M.items[M_CAL].value_good = any_cal && dt_cal_state() == 1;
     M.items[M_CAL].value_warn = !M.items[M_CAL].value_good;
@@ -606,13 +652,26 @@ static void dt_build_model(void) {
     break;
   }
   case V_ADV: {
+#ifdef DT_LITEVNA
+    static const char *const labels[2][A_COUNT] = {
+      {"SWR Chart", "Smith Chart", "R + jX Chart", "Coax Test", "Matching", "Cut a Stub", "Choke Test", "Dip Meter", "Coil / Capacitor"},
+      {"Graf SWR", "Smithov diagram", "Graf R + jX", "Impedancia kábla", "Prispôsobenie", "Rezanie úseku", "Test tlmivky", "Dipmeter", "Cievka / kondenzátor"}};
+#else
     static const char *const labels[2][A_COUNT] = {{"SWR Chart", "Smith Chart", "R + jX Chart", "Coax Test"},
                                                    {"Graf SWR", "Smithov diagram", "Graf R + jX", "Impedancia kábla"}};
+#endif
     M.screen = DT_SCR_MENU; M.title = TR("ADVANCED", "ROZŠÍRENÉ"); M.numbered = 1;
     M.cal = dt_cal_state();
     for (int i = 0; i < A_COUNT; i++) M.items[i].label = labels[dt_lang][i];
     M.items[A_SWR].value = M.items[A_SMITH].value = M.items[A_RX].value = dt_band >= 0 ? dt_bname(dt_band) : NULL;
     M.items[A_COAXT].value = "Z0, VF";
+#ifdef DT_LITEVNA
+    M.items[A_MATCH].value = TR("L-network", "článok L");
+    M.items[A_STUB].value = TR("1/4, 1/2 wave", "1/4, 1/2 vlny");
+    M.items[A_CHOKE].value = "1.8\x83" "30 MHz";
+    M.items[A_DIP].value = TR("loop on PORT 1", "slučka na PORT 1");
+    M.items[A_LC].value = DT_UMICRO "H, pF";
+#endif
     M.n_items = A_COUNT;
     M.note = (dt_lang ? dt_adv_notes_sk : dt_adv_notes)[U.sel < A_COUNT ? U.sel : 0];
     dt_set_keys(TR("UP", "HORE"), TR("DOWN", "DOLE"), TR("BACK", "SPÄŤ"), TR("OPEN", "OTVORIŤ"));
@@ -974,6 +1033,9 @@ static void dt_build_model(void) {
     M.kp_err = U.kp_err;
     dt_set_keys(TR("BACK", "SPÄŤ"), "kHz", "MHz", NULL);
     break;
+#ifdef DT_LITEVNA
+  case V_TOOL: dt_tool_model(); break;
+#endif
   case V_SAVED: {
     static char lbl[DT_SAVED_MAX][16];   // "#10  Letecké"
     int n = dt_saved_count();
@@ -1060,6 +1122,9 @@ bool dt_ui_draw(uint16_t redraw) {
       U.band_save = 0;
       if (DT_BAND_NUM != dt_band + 1) { DT_SET_BAND(dt_band + 1); dt_save_config(); }
     }
+#ifdef DT_LITEVNA
+    if (U.view == V_TOOL) { dt_tool_swept(); U.dirty = true; }
+#endif
     if (U.view == V_TUNE) {
       dt_tune_read(&U.tune_swr, &U.tune_r, &U.tune_x);
       if (U.tune_swr < 50.0f && (!U.tune_best || U.tune_swr < U.tune_best)) U.tune_best = U.tune_swr;
@@ -1542,7 +1607,7 @@ static void dt_back(void) {
     case V_ABOUT:     dt_go(V_SETTINGS, S_ABOUT); break;
     case V_SAVED:     dt_go(V_MENU, M_SAVED); break;
     case V_TUNE:      dt_go(V_MENU, M_TUNE); break;
-    case V_KEYPAD:    dt_go(V_TUNE, 0); break;
+    case V_KEYPAD:    dt_kp_back(); break;
     case V_CHART:     dt_go(V_ADV, A_SWR + U.chart); break;
     case V_ADV:       dt_go(V_MENU, M_ADV); break;
     case V_CABLE:
@@ -1554,6 +1619,9 @@ static void dt_back(void) {
     case V_COAXT:
       if (U.cx_step == 1 || U.cx_step == 2) { U.cx_step--; U.cx_err = 0; U.dirty = true; break; }
       dt_go(V_ADV, A_COAXT); break;
+#ifdef DT_LITEVNA
+    case V_TOOL:      dt_tool_back(); break;
+#endif
   }
 }
 
@@ -1762,9 +1830,15 @@ static freq_t dt_kp_value(uint32_t unit) {
   return hz > 0xFFFFFFFFULL ? 0 : (freq_t)hz;
 }
 
+#ifdef DT_LITEVNA
+#include "dt_tools.c"
+static void dt_kp_back(void) { if (TL.kp) dt_tool_kp_done(0); else dt_go(V_TUNE, 0); }
+#else
+static void dt_kp_back(void) { dt_go(V_TUNE, 0); }
+#endif
 static void dt_kp_enter(uint32_t unit) {
   freq_t f = dt_kp_value(unit);
-  if (!U.kp[0]) { dt_go(V_TUNE, 0); return; }      // nothing typed: back unchanged
+  if (!U.kp[0]) { dt_kp_back(); return; }          // nothing typed: back unchanged
   if (f < DT_KP_MIN || f > FREQUENCY_MAX) {
 #ifdef DT_V2
     U.kp_err = f && f < DT_KP_MIN ? TR("Too low: 10 kHz or more", "Príliš nízka: aspoň 10 kHz") : TR("Too high for this unit", "Príliš vysoká pre tento prístroj");
@@ -1774,6 +1848,9 @@ static void dt_kp_enter(uint32_t unit) {
     U.dirty = true;
     return;
   }
+#ifdef DT_LITEVNA
+  if (TL.kp) { dt_tool_kp_done(f); return; }
+#endif
   U.tune_f = f;
   while (U.tune_step > 0 && dt_tune_steps[U.tune_step] > f / 10) U.tune_step--;   // a step that fits
   dt_go(V_TUNE, 0);
@@ -1815,6 +1892,9 @@ static void dt_select(void) {
   case V_ADV:
     if (U.sel == A_COAXT) { U.cx_step = 0; U.cx_err = 0; if (!U.cx_lstep) U.cx_lstep = 1; dt_go(V_COAXT, 0); }
     else if (U.sel < A_COAXT) dt_chart_open(U.sel - A_SWR);
+#ifdef DT_LITEVNA
+    else dt_tool_open(U.sel - A_MATCH);
+#endif
     break;
   case V_MULTI:
     if (U.sel < U.multi_n) dt_open_band(dt_groups[U.multi_group].first + U.sel);
@@ -1878,6 +1958,9 @@ static void dt_select(void) {
     else dt_cable_measure();
     break;
   case V_KEYPAD: dt_kp_enter(1000000); break;      // jog push: MHz
+#ifdef DT_LITEVNA
+  case V_TOOL:   dt_tool_select(); break;
+#endif
   case V_COAXT:                                    // jog push: the main key
     if (U.cx_busy) break;
     if (U.cx_step == 0) { U.cx_step = 1; U.dirty = true; }
@@ -1890,6 +1973,9 @@ static void dt_select(void) {
 
 static void dt_move(int dir) {
   if (U.view == V_TUNE) { dt_tune_move(dir); return; }
+#ifdef DT_LITEVNA
+  if (U.view == V_TOOL) { dt_tool_move(dir); return; }
+#endif
   if (U.view == V_COAXT) {                         // jog sets the real length
     if (U.cx_step != 0) return;
     int v = U.cx_len10 + (dir > 0 ? 1 : -1) * dt_cx_steps[U.cx_lstep % 3];
@@ -2034,13 +2120,18 @@ static void dt_key(int k) {
     if (k == 0) dt_back();
     break;
   case V_KEYPAD:
-    if (k == 0) dt_go(V_TUNE, 0);
+    if (k == 0) dt_kp_back();
     if (k == 1) dt_kp_enter(1000);
     if (k == 2) dt_kp_enter(1000000);
     break;
   case V_HELP:
     if (k == 0) dt_back();
     break;
+#ifdef DT_LITEVNA
+  case V_TOOL:
+    dt_tool_key(k);
+    break;
+#endif
   case V_COAXT:
     if (U.cx_busy) break;
     if (U.cx_step == 0) {                          // MENU, STEP, -, +, NEXT
@@ -2109,6 +2200,9 @@ static void dt_touch(int lx, int ly) {
     if (i < dt_list_len()) { U.sel = i; dt_select(); }
     return;
   }
+#ifdef DT_LITEVNA
+  if (U.view == V_TOOL) { dt_tool_touch(x, y); return; }
+#endif
   if (U.view == V_ABOUT) {                       // easter egg: 5 taps on the screen
     if (U.about_taps < 5 && ++U.about_taps == 5) U.dirty = true;
     return;

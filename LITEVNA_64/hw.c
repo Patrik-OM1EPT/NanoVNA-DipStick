@@ -344,9 +344,10 @@ static uint16_t blend(uint16_t fg, uint16_t bg, int a) {   /* a = 0..15 */
   int b = ((fg & 31) * a + (bg & 31) * (15 - a)) / 15;
   return (uint16_t)(r << 11 | g << 5 | b);
 }
+/* dt_glyph_next (dt_gfx.c) reads UTF-8, so the Slovak letters come from their companion fonts */
 int text_width(const dt_font_t *f, const char *s) {
   int w = 0;
-  for (; *s; s++) { uint8_t c = *s; if (c >= f->first && c <= f->last) w += f->g[c - f->first].adv; }
+  while (*s) { const dt_font_t *gf = f; const dt_glyph_t *g = dt_glyph_next(&gf, &s); if (g) w += g->adv; }
   return w;
 }
 /* Glyph coverage is gathered in spi_buffer first (free outside DipStick's drawing),
@@ -359,10 +360,10 @@ void text(int x, int y, const dt_font_t *f, uint16_t fg, uint16_t bg, int align,
   uint16_t ramp[16];
   for (int a = 0; a < 16; a++) ramp[a] = blend(fg, bg, a);
   int top = 1 << 30, bot = -(1 << 30), lft = 1 << 30, rgt = -(1 << 30), cx = x;
-  for (const char *c = s; *c; c++) {
-    uint8_t ch = *c;
-    if (ch < f->first || ch > f->last) continue;
-    const dt_glyph_t *g = &f->g[ch - f->first];
+  for (const char *c = s; *c;) {
+    const dt_font_t *gf = f;
+    const dt_glyph_t *g = dt_glyph_next(&gf, &c);
+    if (!g) continue;
     if (g->w && g->h) {
       if (cx + g->xo < lft) lft = cx + g->xo;
       if (cx + g->xo + g->w > rgt) rgt = cx + g->xo + g->w;
@@ -378,16 +379,16 @@ void text(int x, int y, const dt_font_t *f, uint16_t fg, uint16_t bg, int align,
   int bw = rgt - lft, bh = bot - top;
   if (bw <= 0 || bh <= 0 || bw * bh > TBUF_PX) return;
   memset(tbuf, 0, (size_t)(bw * bh));
-  for (; *s; s++) {
-    uint8_t ch = *s;
-    if (ch < f->first || ch > f->last) continue;
-    const dt_glyph_t *g = &f->g[ch - f->first];
+  while (*s) {
+    const dt_font_t *gf = f;
+    const dt_glyph_t *g = dt_glyph_next(&gf, &s);
+    if (!g) continue;
     int w = g->w, h = g->h, gx = x + g->xo - lft, gy = y + g->yo - top;
     x += g->adv;
-    const uint8_t *d = f->bits + g->off;
+    const uint8_t *d = gf->bits + g->off;
     for (int pos = 0, n = w * h; pos < n;) {
       int a, run;
-      if (!f->rle) { a = (pos & 1) ? (d[pos >> 1] & 15) : (d[pos >> 1] >> 4); run = 1; }
+      if (!gf->rle) { a = (pos & 1) ? (d[pos >> 1] & 15) : (d[pos >> 1] >> 4); run = 1; }
       else { uint8_t v = *d++; a = v >> 4; run = (v & 15) + 1; }
       for (int k = 0; k < run && pos < n; k++, pos++) {
         int px = gx + pos % w, py = gy + pos / w;

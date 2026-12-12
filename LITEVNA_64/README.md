@@ -16,12 +16,27 @@ calibration, storage and controls on top, the way the NanoVNA-F V2 port does.
 **Status: experimental, not yet run on a LiteVNA.** It builds, its screens
 and controls pass the simulator, and the measurement code is AetherVNA's,
 which works on AetherVNA's own unit (hardware revision 2: AT32F403A, MS5351M,
-two MAX2871). DipStick on a real unit has not been tried yet. The first build
-is **V0.1**.
+two MAX2871). DipStick on a real unit has not been tried yet. The current build
+is **V0.2**.
 
 Working, by design: Antenna Check, Multi-band Scan, Tune Mode, Cable Check,
 Coax Test, the charts, the open / short / load calibration wizard, saved
-results, settings, firmware update mode.
+results, settings, firmware update mode, and the tools below.
+
+## Tools (LiteVNA only)
+
+The LiteVNA has room the other models don't, so it has five more tools under
+**Advanced**. Each one measures live: change something and the screen follows.
+
+| Tool | What you connect to PORT 1 | What it tells you |
+|---|---|---|
+| **Matching** | the antenna | the coil and capacitor (an L-network) that bring it to 1:1 at one frequency, drawn as a picture: which part goes in line, which goes to ground, and on which side. It starts at the Antenna Check target. The jog or OTHER shows the other ways to do it; a low-pass one comes first, as it also cuts harmonics |
+| **Cut a Stub** | a piece of coax, far end open or shorted | how long to cut a 1/4 or 1/2 wave piece for a frequency, from the coax's velocity factor (the coax chosen in Cable Check). Then where the piece resonates now, and how much more to cut off, until it says ON FREQUENCY |
+| **Choke Test** | a common-mode choke, from the centre pin to the shell | its impedance on every HF band: over 1 kΩ good, 500 Ω OK, less weak. Needs the HF calibration |
+| **Dip Meter** | a small wire loop, held near a trap or tuned circuit | the circuit's resonant frequency, the dip's depth and a rough Q. ZOOM looks closer. Works with no calibration too |
+| **Coil / Capacitor** | the part, straight across the port | a coil's µH or a capacitor's pF at the frequency shown, and its Q. If the part is too small or too large to read there, it says which way to change the frequency |
+
+Each has a help page: tap its title.
 
 Not yet: USB (the unit does not show up on a computer while DipStick runs),
 brightness control (the backlight is full on), PORT 2 (S21), the microSD slot,
@@ -101,6 +116,8 @@ Please open an issue with what you saw. Most useful:
   load** fitted (SWR, R and X)? And with an antenna you know, against the stock
   firmware or another analyzer?
 - Do the start screen or the menus show any red warnings?
+- The tools: does **Coil / Capacitor** read a part you know the value of? Does
+  **Matching** with the 50 ohm load fitted say nothing is needed?
 
 ## Building
 

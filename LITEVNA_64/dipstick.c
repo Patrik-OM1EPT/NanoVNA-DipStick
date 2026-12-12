@@ -26,6 +26,7 @@
 #include "rf.h"
 #include "jog.h"
 #include "dt_gfx.h"
+#include "dt_screens.h"                     // TR(): this file's own screens are in English or Slovak too
 
 //------------------------------------------------------------------------------
 // The NanoVNA-D names DipStick is written against
@@ -498,10 +499,10 @@ static void ui_touch_cal_exec(void) {
   static const int16_t tx[3] = {40, 440, 40}, ty[3] = {40, 40, 280};
   int raw[3][2];
   fill(0, 0, LCD_W_LAND, LCD_H_LAND, C_BG);
-  text(LCD_W_LAND / 2, 130, &dt_font_big, C_ACCENT, C_BG, 1, "Touch calibration");
-  text(LCD_W_LAND / 2, 170, &dt_font_body, C_TEXT, C_BG, 1, "Touch the centre of each yellow cross");
-  text(LCD_W_LAND / 2, 194, &dt_font_body, C_TEXT, C_BG, 1, "with a fingernail or stylus.");
-  text(LCD_W_LAND / 2, 230, &dt_font_body, C_MUTED, C_BG, 1, "Jog either way: skip");
+  text(LCD_W_LAND / 2, 130, &dt_font_big, C_ACCENT, C_BG, 1, TR("Touch calibration", "Kalibrácia dotyku"));
+  text(LCD_W_LAND / 2, 170, &dt_font_body, C_TEXT, C_BG, 1, TR("Touch the centre of each yellow cross", "Dotknite sa stredu každého žltého krížika"));
+  text(LCD_W_LAND / 2, 194, &dt_font_body, C_TEXT, C_BG, 1, TR("with a fingernail or stylus.", "nechtom alebo dotykovým perom."));
+  text(LCD_W_LAND / 2, 230, &dt_font_body, C_MUTED, C_BG, 1, TR("Jog either way: skip", "Koliesko na ktorúkoľvek stranu: preskočiť"));
   while (jog_raw()) chThdSleepMilliseconds(10);
   {
     // Opened by a tap on its Settings row: wait for that finger to lift, or the
@@ -557,8 +558,8 @@ static void input_poll(void) {
 //------------------------------------------------------------------------------
 static void ui_enter_dfu(void) {
   fill(0, 0, lcd_w(), lcd_h(), C_BG);
-  text(lcd_w() / 2, 200, &dt_font_big, C_ACCENT, C_BG, 1, "Update mode");
-  text(lcd_w() / 2, 240, &dt_font_body, C_TEXT, C_BG, 1, "Let go of the jog.");
+  text(lcd_w() / 2, 200, &dt_font_big, C_ACCENT, C_BG, 1, TR("Update mode", "Režim aktualizácie"));
+  text(lcd_w() / 2, 240, &dt_font_body, C_TEXT, C_BG, 1, TR("Let go of the jog.", "Pustite koliesko."));
   enter_bootloader();                       // waits until the jog has been let go
 }
 
@@ -578,29 +579,31 @@ static void stop(const char *a, const char *b) {
   fill(0, 0, lcd_w(), lcd_h(), C_BG);
   text(cx, 190, &dt_font_big, C_BAD, C_BG, 1, a);
   text(cx, 230, &dt_font_body, C_TEXT, C_BG, 1, b);
-  text(cx, 290, &dt_font_small, C_MUTED, C_BG, 1, "To go back to the stock firmware:");
-  text(cx, 310, &dt_font_small, C_MUTED, C_BG, 1, "power on holding the jog in, then");
-  text(cx, 330, &dt_font_small, C_MUTED, C_BG, 1, "install it as for a stock update.");
+  text(cx, 290, &dt_font_small, C_MUTED, C_BG, 1, TR("To go back to the stock firmware:", "Návrat na pôvodný firmvér:"));
+  text(cx, 310, &dt_font_small, C_MUTED, C_BG, 1, TR("power on holding the jog in, then", "zapnite so stlačeným kolieskom"));
+  text(cx, 330, &dt_font_small, C_MUTED, C_BG, 1, TR("install it as for a stock update.", "a nahrajte ho ako bežnú aktualizáciu."));
   for (;;) delay_ms(100);
 }
 
 int main(void) {
   hw_init();
   lcd_init();
-  lcd_set_rotation(DT_ROT_PORTRAIT);
+  config_load();                            // first, for the language of the screens below
+  dt_lang = (config._reserved[0] & 0x08) != 0;   // DT_THEME_SK (dt_ui.c)
+  lcd_set_rotation((config._reserved[1] & 0x01) ? DT_ROT_PORTRAIT_ALT : DT_ROT_PORTRAIT);   // DT_FLAG_ROT_ALT: Settings > Screen
   fill(0, 0, lcd_w(), lcd_h(), C_BG);
   backlight(1);
   text(lcd_w() / 2, 200, &dt_font_big, C_ACCENT, C_BG, 1, "DipStick");
-  text(lcd_w() / 2, 236, &dt_font_body, C_TEXT, C_BG, 1, "LiteVNA 64 port " DT_LV_VERSION);
-  text(lcd_w() / 2, 262, &dt_font_small, C_MUTED, C_BG, 1, "Experimental build");
+  text(lcd_w() / 2, 236, &dt_font_body, C_TEXT, C_BG, 1, TR("LiteVNA 64 port " DT_LV_VERSION, "Verzia pre LiteVNA 64, " DT_LV_VERSION));
+  text(lcd_w() / 2, 262, &dt_font_small, C_MUTED, C_BG, 1, TR("Experimental build", "Skúšobná verzia"));
   int rf = rf_init();
-  if (!(rf & RF_TCXO_RUNNING)) stop("Reference clock not running", "DipStick cannot measure without it.");
+  if (!(rf & RF_TCXO_RUNNING)) stop(TR("Reference clock not running", "Referenčné hodiny nebežia"),
+                                    TR("DipStick cannot measure without it.", "Bez nich DipStick nemôže merať."));
   int wait = 0;
-  if (!(rf & RF_SOURCE_FOUND)) { text(lcd_w() / 2, 300, &dt_font_body, C_BAD, C_BG, 1, "Signal source does not answer"); wait = 1; }
-  if (boot_guard_tripped()) { text(lcd_w() / 2, 326, &dt_font_body, C_BAD, C_BG, 1, "Restarted after a hang: please report it"); wait = 1; }
+  if (!(rf & RF_SOURCE_FOUND)) { text(lcd_w() / 2, 300, &dt_font_body, C_BAD, C_BG, 1, TR("Signal source does not answer", "Zdroj signálu neodpovedá")); wait = 1; }
+  if (boot_guard_tripped()) { text(lcd_w() / 2, 326, &dt_font_body, C_BAD, C_BG, 1, TR("Restarted after a hang: please report it", "Reštart po zamrznutí: prosím, nahláste to")); wait = 1; }
   delay_ms(wait ? 3000 : 600);
 
-  config_load();
   if (load_properties(0)) {                 // like NanoVNA-D: start on the first saved calibration, if there is one
     set_sweep_points(101);
     frequency0 = 13825000; frequency1 = 14525000;

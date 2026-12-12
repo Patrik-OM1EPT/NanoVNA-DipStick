@@ -1339,6 +1339,187 @@ static void build_coaxt(const dt_model_t *m) {
   soft_keys(m);
 }
 
+#ifdef DT_LITEVNA
+//------------------------------------------------------------------------------
+// LiteVNA tools (dt_tools.c): a result card, rows, then an L-network drawing, a chart
+// or a two-column table, and a note. Each part is optional.
+//------------------------------------------------------------------------------
+#define TL_X 12
+#define TL_W 296
+static int tl_chart_y, tl_chart_h;                   // where the last chart went (for taps)
+
+static dt_color_t tool_color(uint8_t c) {
+  switch (c) {
+    case DT_TC_ACCENT: return T->accent_text;
+    case DT_TC_GOOD:   return T->good;
+    case DT_TC_WARN:   return T->warn;
+    case DT_TC_MUTED:  return T->muted;
+    case DT_TC_STRONG: return T->strong;
+  }
+  return T->text;
+}
+
+static int tool_y(const dt_tool_model_t *t, float v, int y0, int h) {
+  float a;
+  if (!(v == v)) v = t->lo;                          // NaN
+  if (v < t->lo) v = t->lo;
+  if (v > t->hi) v = t->hi;
+  if (t->log) a = (logf(v) - logf(t->lo)) / (logf(t->hi) - logf(t->lo));
+  else a = (v - t->lo) / (t->hi - t->lo);
+  return y0 + h - 1 - (int)(a * (h - 1) + 0.5f);
+}
+
+static int tool_x(const dt_tool_model_t *t, int i) { return TL_X + (t->n > 1 ? i * (TL_W - 1) / (t->n - 1) : 0); }
+
+int dt_tool_chart_hit(const dt_model_t *m, int x, int y) {
+  const dt_tool_model_t *t = &m->tl;
+  if (t->n < 2 || !tl_chart_h || y < tl_chart_y || y >= tl_chart_y + tl_chart_h || x < TL_X || x >= TL_X + TL_W) return -1;
+  return ((x - TL_X) * (t->n - 1) + (TL_W - 1) / 2) / (TL_W - 1);
+}
+
+static void tool_chart(const dt_model_t *m, int y, int h) {
+  const dt_tool_model_t *t = &m->tl;
+  char b[16];
+  tl_chart_y = y; tl_chart_h = h;
+  dt_frame(TL_X, y, TL_W, h, 1, T->border);
+  if (t->log)                                        // a line at each decade: 10, 100, 1k, 10k
+    for (float g = 10; g < t->hi; g *= 10) {
+      if (g <= t->lo) continue;
+      int gy = tool_y(t, g, y, h);
+      dt_hline(TL_X, gy, TL_W, 1, T->rule);
+      char *p = g >= 1000 ? dt_fmt_uint(b, (uint32_t)(g / 1000 + 0.5f)) : dt_fmt_uint(b, (uint32_t)(g + 0.5f));
+      if (g >= 1000) cat(p, "k");
+      dt_text(TL_X + 4, gy - 14, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b));
+    }
+  if (t->line_label) {
+    int ly = tool_y(t, t->line, y, h);
+    dt_hdash(TL_X, ly, TL_W, 1, 4, 3, T->two_line);
+    dt_text(TL_X + TL_W - 4, ly - 14, &dt_font_small, T->two_line, DT_RIGHT, t->line_label);
+  }
+  if (t->n >= 2) {
+    for (int i = 0; i < t->n; i++) { dt_pts[2 * i] = tool_x(t, i); dt_pts[2 * i + 1] = tool_y(t, t->v[i], y, h); }
+    dt_polyline(dt_pts, t->n, 2, T->trace_color);
+    if (t->mk >= 0 && t->mk < t->n) dt_vline(tool_x(t, t->mk), y, h, 1, T->strong);
+  }
+  dt_fmt_fixed(b, t->f0 / 1e6f, t->f0 >= 100000000 ? 1 : 3); dt_text(TL_X, y + h + 3, &dt_font_small, T->muted, DT_LEFT, dt_strdup(b));
+  dt_text(DT_W / 2, y + h + 3, &dt_font_small, T->muted, DT_CENTER, "MHz");
+  dt_fmt_fixed(b, t->f1 / 1e6f, t->f1 >= 100000000 ? 1 : 3); dt_text(TL_X + TL_W, y + h + 3, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b));
+}
+
+// Schematic parts, 2 px lines: a coil is four bumps, a capacitor two plates
+static void sch_coil(int cx, int cy, int vertical, dt_color_t c) {
+  int16_t p[2 * 33];
+  int k = 0;
+  for (int a = 0; a < 4; a++)
+    for (int s = (a ? 1 : 0); s <= 8; s++) {
+      float th = 3.14159265f * s / 8, u = -24 + a * 12 + 6 - 6 * cosf(th), w = -7 * sinf(th);
+      p[2 * k] = (int16_t)(vertical ? cx - w : cx + u); p[2 * k + 1] = (int16_t)(vertical ? cy + u : cy + w); k++;
+    }
+  dt_polyline(p, k, 2, c);
+}
+static void sch_cap(int cx, int cy, int vertical, dt_color_t c) {
+  if (vertical) { dt_rect(cx - 11, cy - 4, 22, 3, c); dt_rect(cx - 11, cy + 2, 22, 3, c); }
+  else          { dt_rect(cx - 4, cy - 11, 3, 22, c); dt_rect(cx + 2, cy - 11, 3, 22, c); }
+}
+static void sch_part(int kind, int cx, int cy, int vertical, dt_color_t c) {
+  if (kind == 1) sch_coil(cx, cy, vertical, c);
+  else if (kind == 2) sch_cap(cx, cy, vertical, c);
+}
+// half-length of the gap a part leaves in its wire
+static int sch_gap(int kind) { return kind == 1 ? 24 : kind == 2 ? 4 : 0; }
+
+static int tool_schematic(const dt_model_t *m, int y) {
+  const dt_tool_model_t *t = &m->tl;
+  dt_color_t w = T->text, pc = T->accent_text;
+  int ly = y + 34, sx = 160, bx = t->sch == 1 ? 236 : 84;       // the wire, the series part, the branch
+  int x0 = 70, x1 = DT_W - 70;
+  dt_text(14, ly - 8, &dt_font_bodyb, T->muted, DT_LEFT, TR("RADIO", "RÁDIO"));
+  dt_text(DT_W - 14, ly - 8, &dt_font_bodyb, T->muted, DT_RIGHT, TR("ANTENNA", "ANTÉNA"));
+  int g = sch_gap(t->ser_kind);
+  dt_rect(x0, ly - 1, sx - g - x0, 2, w);
+  dt_rect(sx + g, ly - 1, x1 - sx - g, 2, w);
+  sch_part(t->ser_kind, sx, ly, 0, pc);
+  if (t->ser_val) dt_text(sx, ly - 32, &dt_font_body, pc, DT_CENTER, t->ser_val);
+  if (t->sh_kind) {
+    int by0 = ly, by1 = ly + 70, pm = (by0 + by1) / 2, gv = sch_gap(t->sh_kind);
+    dt_rect(bx - 3, ly - 3, 6, 6, w);                            // the joint
+    dt_rect(bx - 1, by0, 2, pm - gv - by0, w);
+    dt_rect(bx - 1, pm + gv, 2, by1 - pm - gv, w);
+    sch_part(t->sh_kind, bx, pm, 1, pc);
+    dt_rect(bx - 12, by1, 24, 2, w); dt_rect(bx - 8, by1 + 4, 16, 2, w); dt_rect(bx - 4, by1 + 8, 8, 2, w);   // ground
+    if (t->sh_val) {
+      int right = t->sch == 1, tx = right ? bx - 16 : bx + 16, tw = dt_text_width(&dt_font_body, t->sh_val);
+      if (right ? tx - tw < 4 : tx + tw > DT_W - 4) dt_text_clash = 1;
+      dt_text(tx, pm - 8, &dt_font_body, pc, right ? DT_RIGHT : DT_LEFT, t->sh_val);
+    }
+  }
+  if (t->ser_val && dt_text_width(&dt_font_body, t->ser_val) > DT_W - 8) dt_text_clash = 1;
+  return 116;
+}
+
+static void build_tool(const dt_model_t *m) {
+  const dt_tool_model_t *t = &m->tl;
+  int y = DT_STATUS_H, h = DT_TOOL_CARD_H;
+  tl_chart_h = 0;
+  highlight(y, h, T->accent);
+  if (t->card_label) dt_text(18, y + 8, &dt_font_small, T->muted, DT_LEFT, t->card_label);
+  int used = 14;
+  if (t->card_value) {
+    int vw = dt_text_width(&dt_font_huge, t->card_value);
+    dt_text(14, y + 4, &dt_font_huge, tool_color(t->card_color), DT_LEFT, t->card_value);
+    used = 14 + vw;
+    if (t->card_unit) { dt_text(used + 6, y + 62, &dt_font_big, T->text, DT_LEFT, t->card_unit); used += 6 + dt_text_width(&dt_font_big, t->card_unit); }
+  } else if (t->card_text) {
+    dt_text(18, y + 30, &dt_font_title, tool_color(t->card_color), DT_LEFT, t->card_text);
+    used = 18 + dt_text_width(&dt_font_title, t->card_text);
+    if (t->card_sub) {
+      if (18 + dt_text_width(&dt_font_body, t->card_sub) > DT_W - 14) dt_text_clash = 1;
+      dt_text(18, y + 70, &dt_font_body, T->para, DT_LEFT, t->card_sub);
+    }
+  }
+  if (t->verdict) {
+    int vw = dt_text_width(&dt_font_big, t->verdict);
+    if (used + 10 > DT_W - 14 - vw) dt_text_clash = 1;
+    dt_text(DT_W - 14, y + 26, &dt_font_big, tool_color(t->verdict_color), DT_RIGHT, t->verdict);
+  }
+  if (t->verdict_sub) {
+    int vw = dt_text_width(&dt_font_small, t->verdict_sub);
+    if (t->card_value && used + 10 > DT_W - 14 - vw) dt_text_clash = 1;
+    dt_text(DT_W - 14, y + 56, &dt_font_small, T->muted, DT_RIGHT, t->verdict_sub);
+  }
+  y += h;
+  for (int i = 0; i < t->n_rows; i++, y += DT_CHECK_ROW_H)
+    row(y, DT_CHECK_ROW_H, t->rows[i].label, t->rows[i].value, tool_color(t->rows[i].color));
+  if (t->sch) y += tool_schematic(m, y);
+  int note_h = t->note ? 18 * wrap_lines(DT_W - 36, &dt_font_body, t->note) + 18 : 0;
+  int grid_h = t->grid_n ? 19 * ((t->grid_n + 1) / 2) + 8 : 0;
+  if (t->n >= 2) {
+    int ch = DT_KEYS_Y - y - 10 - 20 - grid_h - note_h;
+    if (ch < 60) { ch = 60; dt_text_clash = 1; }
+    tool_chart(m, y + 10, ch);
+    y += 10 + ch + 20;
+  }
+  if (t->grid_n) {
+    y += 6;
+    for (int i = 0; i < t->grid_n; i++) {
+      int cx = (i & 1) ? DT_W / 2 + 6 : 18, cy = y + (i / 2) * 19, cr = (i & 1) ? DT_W - 14 : DT_W / 2 - 10;
+      dt_text(cx, cy, &dt_font_small, T->muted, DT_LEFT, t->grid_lbl[i]);
+      if (t->grid_val[i]) {
+        if (cx + dt_text_width(&dt_font_small, t->grid_lbl[i]) + 6 > cr - dt_text_width(&dt_font_small, t->grid_val[i])) dt_text_clash = 1;
+        dt_text(cr, cy, &dt_font_small, tool_color(t->grid_color[i]), DT_RIGHT, t->grid_val[i]);
+      }
+    }
+    y += grid_h - 6;
+  }
+  if (t->note) {
+    dt_hline(14, y + 6, DT_W - 28, 1, T->rule);
+    wrap(18, y + 14, DT_W - 36, &dt_font_body, T->para, t->note, 18);
+    if (y + note_h > DT_KEYS_Y) dt_text_clash = 1;   // the note ran under the keys
+  }
+  soft_keys(m);
+}
+#endif
+
 //------------------------------------------------------------------------------
 void dt_screen_build(const dt_model_t *m) {
   T = &dt_themes[m->theme < DT_THEME_COUNT ? m->theme : 0];
@@ -1357,5 +1538,8 @@ void dt_screen_build(const dt_model_t *m) {
     case DT_SCR_CABLE:    status_bar(m); build_cable(m); break;
     case DT_SCR_HELP:     status_bar(m); build_help(m); break;
     case DT_SCR_COAXT:    status_bar(m); build_coaxt(m); break;
+#ifdef DT_LITEVNA
+    case DT_SCR_TOOL:     status_bar(m); build_tool(m); break;
+#endif
   }
 }

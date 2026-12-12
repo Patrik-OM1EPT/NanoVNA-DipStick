@@ -159,7 +159,7 @@ static const dt_glyph_t *glyph(const dt_font_t *f, uint8_t ch) {
 // Slovak letters come as UTF-8 (two bytes, U+0080 to U+07FF) and live in a companion
 // of each font (dt_fonts_sk.c, made by tools/dtfont_sk.py). Single bytes 0x80 and up
 // that do not start a UTF-8 pair are the fonts' own symbols (Ohm, middle dot...).
-#define DT_SK_N 34
+#define DT_SK_N 35                 // the Slovak letters and the micro sign (tools/dtfont_sk.py)
 extern const uint16_t dt_sk_codes[DT_SK_N];
 const dt_font_t *dt_font_sk(const dt_font_t *f);
 uint16_t dt_gfx_sk_missing;     // letters asked for that no font has (the simulator checks it)
@@ -184,6 +184,9 @@ static const dt_glyph_t *next_glyph(const dt_font_t **fp, const char **sp) {
   *sp = (const char *)s;
   return glyph(*fp, c);
 }
+
+// The same, for text drawn outside the display list (the LiteVNA's start-up screens, LITEVNA_64/hw.c)
+const dt_glyph_t *dt_glyph_next(const dt_font_t **fp, const char **sp) { return next_glyph(fp, sp); }
 
 static int text_width_px(const dt_font_t *f, const char *s) {
   int w = 0;
