@@ -13,11 +13,10 @@ and how to sample it. The signal and receiver code (`rf.c`) and most of the
 board code (`hw.c`) come from AetherVNA. DipStick adds its screens,
 calibration, storage and controls on top, the way the NanoVNA-F V2 port does.
 
-**Status: experimental, not yet run on a LiteVNA.** It builds, its screens
-and controls pass the simulator, and the measurement code is AetherVNA's,
-which works on AetherVNA's own unit (hardware revision 2: AT32F403A, MS5351M,
-two MAX2871). DipStick on a real unit has not been tried yet. The current build
-is **V0.5**.
+**Status: experimental; V0.5 has run on one unit so far, with no problems
+found.** USB has not been tried on a unit yet. The measurement code is
+AetherVNA's, from its own unit (hardware revision 2: AT32F403A, MS5351M, two
+MAX2871). The current build is **V0.5**.
 
 Working, by design: Antenna Check, Multi-band Scan, Tune Mode, Cable Check,
 Coax Test, the charts, the open / short / load calibration wizard, saved
@@ -158,9 +157,10 @@ AetherVNA's unit.
 - Frequencies are 64-bit numbers in this build only (32 bits stop at 4.29
   GHz); the other models' builds are unchanged.
 
-## For the first person to try it
+## Trying it on your unit
 
-Please open an issue with what you saw. Most useful:
+V0.5 has run on one unit. More reports help, especially from other hardware
+revisions; please open an issue with what you saw. Most useful:
 
 - Does the start screen read **DipStick** the right way round? Upside down
   is fixed by Settings → Screen. A **mirrored** picture is a bug: please say so.
@@ -173,7 +173,7 @@ Please open an issue with what you saw. Most useful:
 - Do the start screen or the menus show any red warnings?
 - The tools: does **Coil / Capacitor** read a part you know the value of? Does
   **Matching** with the 50 ohm load fitted say nothing is needed?
-- USB: does a COM port appear when it's plugged in? Does NanoVNA-Saver connect
+- USB (not yet tried on any unit): does a COM port appear when it's plugged in? Does NanoVNA-Saver connect
   and show the same SWR as the screen? If the port doesn't appear, Device
   Manager's error for it (or `dmesg` on Linux) helps.
 - Above 3 GHz: after calibrating 3 to 6.3 GHz, what does Antenna Check show

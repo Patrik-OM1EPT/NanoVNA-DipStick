@@ -1,6 +1,8 @@
 # Dude Tested firmware changelog
 
-## DipStick for the LiteVNA 64, V0.5 (experimental, not yet run on a unit)
+## DipStick for the LiteVNA 64, V0.5 (experimental)
+- **First version run on a real unit**: works, no problems found. Not yet tried on a
+  unit: USB. (The microSD slot is not used by DipStick.)
 - **Port 2 (S21)**: a new tool under Advanced, **Filter / Loss** (Slovak: Filter / útlm),
   measures through a filter, cable or attenuator from PORT 1 to PORT 2: loss (or gain) at
   the marker, the least loss and where, the −3 dB width and the input SWR, on a chart over

@@ -119,7 +119,8 @@ firmware can always go back on. It stands on
 open firmware for the LiteVNA 64, which worked out the board and wrote the
 signal and receiver code this port uses.
 
-The current build, **V0.5**, has not yet run on a LiteVNA. The jog's push can't
+The current build, **V0.5**, has run on one LiteVNA so far, with no problems
+found; USB is not yet tried on a unit. The jog's push can't
 be read by the firmware, so on this unit you **hold the jog right** to open
 and **hold it left** to go back. It measures the unit's whole range, 50 kHz to
 6.3 GHz, with a Microwave group of bands (13cm, 6cm, Wi-Fi, FPV 5.8), on both
