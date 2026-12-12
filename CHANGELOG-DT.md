@@ -1,5 +1,24 @@
 # Dude Tested firmware changelog
 
+## Slovak language (H4, F V2, F V3, LiteVNA 64; not yet in a release)
+- **Settings → Language / Jazyk** switches every DipStick screen between English and
+  Slovak (slovenčina): menus, keys, notes, warnings and the help pages. It is the first
+  row of Settings, named in both languages so it can be found from either one, and it
+  takes effect at once. Units already set up stay in English until it is changed.
+- The Slovak is kept plain: short everyday words and polite instructions ("Pripojte",
+  "Stlačte"). SWR, MHz and PORT 1 stay as they are, and so do OPEN, SHORT and LOAD,
+  because that is what the calibration parts say on them.
+- The letters with accents come from the same font as the rest (Atkinson Hyperlegible),
+  so they read the same. ĺ and Ĺ, which that font lacks, are put together from l and
+  the accent of á.
+- Still in English: the touch calibration screen, and on the F V2 and LiteVNA 64 the
+  start-up, update-mode and error screens. DipStick Lite (2.8" H) stays English: it has
+  no room and draws with the H's own font.
+- The simulator now goes through every screen in every state in both languages and fails
+  if any text runs into other text or off the screen, or if a letter is missing from the
+  fonts. The H4 run saves the Slovak screens to look over (`out/*_sk_*.ppm`).
+- Settings has 13 rows on the H4 now; the list is drawn a little tighter to fit.
+
 ## DipStick for the LiteVNA 64, V0.1 (experimental, not yet run on a unit)
 - A first build for Zeenko's LiteVNA 64: `LiteVNA64_DipStick-V0.1.bin`, from
   the new `LITEVNA_64/` folder (`make -C LITEVNA_64`). It installs through

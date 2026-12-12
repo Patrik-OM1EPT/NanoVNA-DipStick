@@ -367,6 +367,122 @@ static void help_pages(void) {
   }
 }
 
+//------------------------------------------------------------------------------
+// Every screen in every state, in one language: nothing runs into anything, off the
+// screen or out of the display list, and every letter is in the fonts. Slovak also
+// saves a screenshot of each (sk_*), to look over.
+//------------------------------------------------------------------------------
+extern uint16_t dt_gfx_sk_missing;
+static int lang_bad;
+static void lang_snap(const char *what, int sk) {
+  dt_gfx_sk_missing = 0;
+  dt_render();
+  int bad = dt_gfx_overflow() || dt_text_clash || dt_gfx_sk_missing || (U.view == V_HELP && dt_help_clipped);
+  if (bad) {
+    char b[96];
+    snprintf(b, sizeof b, "%s %s: fits (overflow %d, clash %d, missing letters %d, help cut %d)", dt_lang ? "SK" : "EN", what,
+             dt_gfx_overflow(), dt_text_clash, dt_gfx_sk_missing, U.view == V_HELP && dt_help_clipped);
+    expect(b, 0);
+    lang_bad++;
+  }
+  if (sk) { char n[48]; snprintf(n, sizeof n, "sk_%s", what); shot(n); }
+}
+static void lang_screens(int sk) {
+  char n[48];
+  uint8_t theme0 = DT_CFG_THEME, flags0 = DT_CFG_FLAGS;
+  uint16_t cal0 = cal_status;
+  lang_bad = 0;
+  DT_CFG_THEME = sk ? DT_THEME_SK : 0;
+  printf("%s. Every screen in %s\n", sk ? "SK" : "EN", sk ? "Slovak" : "English");
+  dt_select_band(5); dt_band = 5;
+  // Lists and menus, with each row's note
+  for (int i = 0; i < M_COUNT; i++) { dt_go(V_MENU, i); snprintf(n, sizeof n, "menu_%d", i); lang_snap(n, sk && (i == 0 || i == M_SETTINGS)); }
+  for (int i = 0; i < A_COUNT; i++) { dt_go(V_ADV, i); snprintf(n, sizeof n, "adv_%d", i); lang_snap(n, sk && i == 0); }
+  for (int i = 0; i < S_COUNT; i++) { dt_go(V_SETTINGS, i); snprintf(n, sizeof n, "settings_%d", i); lang_snap(n, sk && (i == 0 || i == S_COUNT - 1)); }
+  dt_go(V_SETTINGS, S_DFU); U.dfu_armed = 1; lang_snap("settings_dfu", 0); U.dfu_armed = 0;
+  dt_go(V_SETTINGS, S_RESTORE); U.sd_armed = 1; lang_snap("settings_restore", 0); U.sd_armed = 0;
+  dt_go(V_SETTINGS, S_RESTORE); U.sd_msg = sk ? "10 obnovené" : "10 restored"; lang_snap("settings_sd", 0); U.sd_msg = NULL;
+  dt_go(V_GROUPS, 0); lang_snap("groups", sk);
+  for (int g = 0; g < DT_GROUPS; g++) { U.group = g; dt_go(V_BANDS, 0); snprintf(n, sizeof n, "bands_%d", g); lang_snap(n, sk && g == 3); }
+  dt_go(V_CAL_SETUP, 0); lang_snap("cal_setup", sk);
+  dt_go(V_MULTI, 0); U.multi_n = 4;
+  U.multi_state[0] = 1; U.multi_swr[0] = 1.3f; U.multi_f[0] = 7100000;
+  U.multi_state[1] = 1; U.multi_swr[1] = 9; U.multi_state[2] = 2; U.multi_state[3] = 3;
+  lang_snap("multi", sk); U.multi_busy = 1; lang_snap("multi_busy", 0); U.multi_busy = 0;
+  // Antenna Check in each state
+  dt_go(V_CHECK, 0); loop_once();
+  { dt_result_t keep = U.res;
+    static const uint8_t fl[] = {0, DTM_DIP_BELOW, DTM_DIP_ABOVE, DTM_FLAT, DTM_OPEN};
+    for (unsigned i = 0; i < sizeof fl; i++) {
+      U.res = keep; U.res.flags = (keep.flags & ~(DTM_DIP_BELOW | DTM_DIP_ABOVE | DTM_FLAT | DTM_OPEN)) | fl[i];
+      snprintf(n, sizeof n, "check_%u", i); lang_snap(n, sk);
+    }
+    U.res = keep; U.res.f_dip = dt_target_freq ? dt_target_freq : U.res.f_dip; lang_snap("check_on_target", sk);
+    U.res = keep; U.res.flags &= ~DTM_VALID; lang_snap("check_sweeping", 0);
+    U.res = keep; U.res.flags &= ~DTM_BW_VALID; lang_snap("check_no_bw", 0);
+    U.res = keep; cal_status = 0; lang_snap("check_uncal", sk); cal_status = cal0;
+    U.res = keep; }
+  // Tune Mode: inductive, capacitive, resonant, uncalibrated
+  dt_tune_open(); loop_once(); lang_snap("tune", sk);
+  { float x0 = U.tune_x; U.tune_x = -40; lang_snap("tune_c", 0); U.tune_x = 0.1f; lang_snap("tune_res", 0); U.tune_x = x0;
+    int8_t c0 = U.tune_cal; U.tune_cal = -1; lang_snap("tune_uncal", sk); U.tune_cal = c0; }
+  dt_kp_open(); lang_snap("keypad", sk);
+  U.kp_err = TR("Too low: 10 kHz or more", "Príliš nízka: aspoň 10 kHz"); lang_snap("keypad_low", 0);
+  strcpy(U.kp, "9000"); dt_kp_enter(1000000); lang_snap("keypad_high", sk);
+  dt_go(V_MENU, M_TUNE);
+  // Charts
+  dt_select_band(5); dt_band = 5;
+  for (int c = 0; c < DT_CHART_COUNT; c++) { dt_chart_open(c); loop_once(); snprintf(n, sizeof n, "chart_%d", c); lang_snap(n, sk); }
+  cal_status = 0; lang_snap("chart_uncal", 0); cal_status = cal0;
+  // Calibration steps and every warning
+  dt_cal_begin(0);
+  for (int st = 0; st < 3; st++)
+    for (int w = 0; w <= 4; w++) {
+      if (w == 4 && st == 0) continue;
+      U.cal_step = st; U.cal_done = (1 << st) - 1; U.cal_warn = w;
+      snprintf(n, sizeof n, "cal_step%d_warn%d", st, w); lang_snap(n, sk && (w == 0 || st == 1 || (st == 2 && w == 4)));
+    }
+  U.cal_warn = 0; U.cal_busy = 1; lang_snap("cal_busy", 0); U.cal_busy = 0;
+  dt_go(V_CAL_DONE, 0); U.cal_save_bad = 0; lang_snap("cal_done", sk); U.cal_save_bad = 1; lang_snap("cal_not_saved", sk); U.cal_save_bad = 0;
+  // Cable Check in each state
+  dt_go(V_CABLE, 0);
+  { dt_cable_t c0 = U.cab;
+    static const uint8_t cf[] = {0, DT_CABLE_VALID, DT_CABLE_VALID | DT_CABLE_SHORT, DT_CABLE_VALID | DT_CABLE_LOADED, DT_CABLE_VALID | DT_CABLE_ALIAS};
+    U.cab.delay = 50e-9f; U.cab_loss_hf = 0.3f; U.cab_loss_vhf = 0.7f; U.cab_band = 5; U.cab_loss_band = 0.2f;
+    for (unsigned i = 0; i < sizeof cf; i++) { U.cab.flags = cf[i]; snprintf(n, sizeof n, "cable_%u", i); lang_snap(n, sk); }
+    U.cab_nocal = 1; U.cab.flags = 0; lang_snap("cable_nocal", sk); U.cab_nocal = 0;
+    U.cab.flags = DT_CABLE_VALID; U.cab_busy = 1; lang_snap("cable_busy", 0); U.cab_busy = 0;
+    dt_coax_open(); lang_snap("cable_coax_list", sk);
+    dt_vf_open(); lang_snap("cable_vf", sk);
+    U.vf_err = 1; lang_snap("cable_vf_err1", 0); U.vf_err = 2; lang_snap("cable_vf_err2", sk);
+    dt_go(V_CABLE, 0); DT_CFG_FLAGS |= DT_FLAG_VF_CUSTOM; lang_snap("cable_custom", 0); DT_CFG_FLAGS = flags0;
+    for (int i = 0; i < DT_LOSS_TBL; i++) U.cab_tbl[i] = 0.1f * (i + 1);
+    dt_go(V_CABLE_TBL, 0); lang_snap("cable_table", sk);
+    U.cab = c0; }
+  // Impedance of a cable (Coax Test): every step, every message
+  U.cx_len10 = 0; U.cx_lstep = 1; dt_go(V_COAXT, 0); U.cx_step = 0; lang_snap("coaxt_len", sk);
+  U.cx_len10 = 500; lang_snap("coaxt_len50", 0);
+  for (int st = 1; st <= 2; st++)
+    for (int e = 0; e <= 5; e++) { U.cx_step = st; U.cx_err = e; snprintf(n, sizeof n, "coaxt_step%d_err%d", st, e); lang_snap(n, sk && (e == 0 || e == 5)); }
+  U.cx_err = 0; U.cx_busy = 1; lang_snap("coaxt_busy", 0); U.cx_busy = 0;
+  U.cx_step = 3; U.cx_z0 = 50; U.cx.delay = 2 * 50 * 0.3048f / (0.66f * 299792458.0f); lang_snap("coaxt_result", sk);
+  U.cx_len10 = 0; lang_snap("coaxt_result_nolen", 0);
+  U.cx_len10 = 50; lang_snap("coaxt_result_oddvf", 0);
+  U.cx_z0 = 0; lang_snap("coaxt_result_none", sk);
+  U.cx_step = 0; U.cx_len10 = 0;
+  // Saved results, About, and every help page
+  dt_go(V_SAVED, 0); lang_snap("saved", sk);
+  dt_go(V_ABOUT, 0); lang_snap("about", sk); U.about_taps = 5; lang_snap("about_stamp", 0);
+  static const int hv[] = {V_MENU, V_CHECK, V_MULTI, V_COAXT, V_TUNE, V_CABLE, V_CHART, V_SAVED, V_SETTINGS, V_ADV};
+  for (unsigned i = 0; i < sizeof hv / sizeof hv[0]; i++) {
+    U.help_from = hv[i]; dt_go(V_HELP, 0); snprintf(n, sizeof n, "help_%s", view_name[hv[i]]); lang_snap(n, sk);
+  }
+  snprintf(n, sizeof n, "%s: every screen fits, nothing runs into anything", sk ? "Slovak" : "English");
+  expect(n, !lang_bad);
+  DT_CFG_THEME = theme0; DT_CFG_FLAGS = flags0; cal_status = cal0;
+  dt_go(V_MENU, 0); dt_build_model();
+}
+
 #ifdef DT_V2
 //------------------------------------------------------------------------------
 // NanoVNA V2_2 port (build with -DDT_V2): what differs from the H4
@@ -398,13 +514,14 @@ static int dt_sim_v2(void) {
   int h4_only = 0;
   for (int i = 0; i < M.n_items; i++)
     if (strstr(M.items[i].label, "SD") || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip")) h4_only++;
-  expect("eight settings (ITU region added), none for H4-only hardware", M.n_items == 8 && h4_only == 0);
+  expect("nine settings (Language and ITU region added), none for H4-only hardware", M.n_items == 9 && h4_only == 0);
   DT_CFG_FLAGS |= DT_FLAG_ROT_ALT; dt_build_model();
   expect("the alternative rotation is the V2's upright: Normal", !strcmp(M.items[S_SCREEN].value, "Normal"));
   dt_go(V_ABOUT, 0); dt_build_model(); shot("v2_about");
   expect("About names the V2 port", strstr(M.version, "V2_2") != NULL);
   help_pages();
 
+  lang_screens(0); lang_screens(1);
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;
 }
@@ -448,7 +565,7 @@ static int dt_sim_lv(void) {
       if (!strcmp(M.items[i].label, "Screen")) screen++;
       if (!strcmp(M.items[i].label, "Firmware update")) dfu++;
     }
-    expect("eight settings, with Screen and Firmware update, none for H4-only hardware", M.n_items == 8 && other == 0 && screen == 1 && dfu == 1); }
+    expect("nine settings, with Language, Screen and Firmware update, none for H4-only hardware", M.n_items == 9 && other == 0 && screen == 1 && dfu == 1); }
   expect("the default way up is Normal", !(DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && !strcmp(M.items[S_SCREEN].value, "Normal"));
   expect("...drawn with the H4's portrait rotation", rotation == DT_ROT_PORTRAIT);
   lv_snap("lv_settings");
@@ -468,6 +585,7 @@ static int dt_sim_lv(void) {
   expect("main menu help says how the jog works, and no starter calibrations",
          M.note && strstr(M.note, "Hold it right to open") && strstr(M.note, "hold it left to go back") && !strstr(M.note, "STARTER"));
 
+  lang_screens(0); lang_screens(1);
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;
 }
@@ -653,7 +771,7 @@ static int dt_sim_fv2(void) {
     for (int i = 0; i < M.n_items; i++)
       if (strstr(M.items[i].label, "SD") || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip") ||
           !strcmp(M.items[i].label, "Screen") || !strcmp(M.items[i].label, "Firmware update")) other++;
-    expect("six settings, none for hardware the F V2 lacks", M.n_items == 6 && other == 0); }
+    expect("seven settings (Language first), none for hardware the F V2 lacks", M.n_items == 7 && other == 0); }
   expect("touch calibration is the F V2's own", !strcmp(M.items[S_TOUCH].value, "3 crosses"));
   snap("fv2_settings");
   dt_go(V_ABOUT, 0); dt_build_model();
@@ -681,6 +799,7 @@ static int dt_sim_fv2(void) {
   dt_select_band(5); dt_band = 5; dt_go(V_MENU, M_CHECK); snap("fv2_menu");
   fv2_callsign();
 
+  lang_screens(0); lang_screens(1);
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;
 }
@@ -1052,6 +1171,11 @@ int main(int argc, char **argv) {
 
   printf("10. Settings\n");
   dt_go(V_MENU, M_SETTINGS); push(); expect_view(V_SETTINGS, 0); shot("settings");
+  dt_build_model(); expect("Language comes first, named in both languages", S_LANG == 0 && !strcmp(M.items[S_LANG].label, "Language / Jazyk") && !strcmp(M.items[S_LANG].value, "English"));
+  { int s0 = config_saves; push(); dt_build_model();
+    expect("Language -> Slovak, saved, theme untouched", dt_lang && (DT_CFG_THEME & DT_THEME_SK) && DT_THEME_IDX == 0 && config_saves > s0 && !strcmp(M.title, "NASTAVENIA"));
+    push(); dt_build_model(); expect("...and back to English", !dt_lang && DT_CFG_THEME == 0 && !strcmp(M.title, "SETTINGS")); }
+  jog(1);
   int saves = config_saves; push(); expect("theme changed and saved", DT_CFG_THEME == 1 && config_saves > saves);
   for (int i = 0; i < 4; i++) push();
   expect("theme cycles back", DT_CFG_THEME == 0);
@@ -1134,7 +1258,7 @@ int main(int argc, char **argv) {
   key(3); expect_view(V_ADV, A_RX);
   dt_go(V_CHART, 0); long_push(); expect_view(V_ADV, A_RX);
   { int b = dt_band; dt_band = -1; dt_go(V_ADV, A_SMITH); push(); expect_view(V_GROUPS, 0); dt_band = b; }
-  expect("no Classic Mode in the menu", M_COUNT == 8 && A_COUNT == 4 && S_COUNT == 12);
+  expect("no Classic Mode in the menu", M_COUNT == 8 && A_COUNT == 4 && S_COUNT == 13);
 
   printf("11a. Advanced: the charts and Coax Test, one level down\n");
   dt_go(V_MENU, M_ADV); dt_build_model();
@@ -1433,6 +1557,7 @@ int main(int argc, char **argv) {
   dt_build_model();
   expect("saved normally: Calibrated", U.view == V_CAL_DONE && !M.cal_save_bad);
 
+  lang_screens(0); lang_screens(1);
   fails += golden_finish(argc, argv);
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;

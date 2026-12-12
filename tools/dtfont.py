@@ -130,6 +130,8 @@ def emit(fonts, cpath, hpath, scale=1.0):
         total += size
         print(f'{n:14s} {"rle" if f["rle"] else "raw"} {f["weight"]} {f["size"]:3d}px  glyphs {len(f["glyphs"]):3d}  {size/1024:6.1f} KB', file=sys.stderr)
     print(f'total {total/1024:.1f} KB', file=sys.stderr)
+    sk = 'dt_fonts_sk.c' if scale == 1.0 else f'dt_fonts_sk_x{int(round(scale * 10))}.c'
+    c += ['// The Slovak letters (tools/dtfont_sk.py): only builds that draw them keep them', f'#include "{sk}"']
     open(cpath, 'w').write('\n'.join(c) + '\n')
     if hpath:
         open(hpath, 'w').write('\n'.join(h) + '\n')

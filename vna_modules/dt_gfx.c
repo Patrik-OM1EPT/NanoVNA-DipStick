@@ -156,10 +156,40 @@ static const dt_glyph_t *glyph(const dt_font_t *f, uint8_t ch) {
   return &f->g[ch - f->first];
 }
 
+// Slovak letters come as UTF-8 (two bytes, U+0080 to U+07FF) and live in a companion
+// of each font (dt_fonts_sk.c, made by tools/dtfont_sk.py). Single bytes 0x80 and up
+// that do not start a UTF-8 pair are the fonts' own symbols (Ohm, middle dot...).
+#define DT_SK_N 34
+extern const uint16_t dt_sk_codes[DT_SK_N];
+const dt_font_t *dt_font_sk(const dt_font_t *f);
+uint16_t dt_gfx_sk_missing;     // letters asked for that no font has (the simulator checks it)
+
+// The glyph at *sp, moving *sp past it; *fp becomes the font that holds it
+static const dt_glyph_t *next_glyph(const dt_font_t **fp, const char **sp) {
+  const uint8_t *s = (const uint8_t *)*sp;
+  uint8_t c = *s++;
+  if (c >= 0xC2 && c <= 0xDF && (*s & 0xC0) == 0x80) {
+    uint16_t u = (uint16_t)(((c & 0x1F) << 6) | (*s++ & 0x3F));
+    *sp = (const char *)s;
+    const dt_font_t *sk = dt_font_sk(*fp);
+    for (int i = 0; sk && i < DT_SK_N; i++)
+      if (dt_sk_codes[i] == u) {
+        if (!sk->g[i].adv) break;
+        *fp = sk;
+        return &sk->g[i];
+      }
+    dt_gfx_sk_missing++;
+    return glyph(*fp, '?');
+  }
+  *sp = (const char *)s;
+  return glyph(*fp, c);
+}
+
 static int text_width_px(const dt_font_t *f, const char *s) {
   int w = 0;
-  for (; *s; s++) {
-    const dt_glyph_t *g = glyph(f, (uint8_t)*s);
+  while (*s) {
+    const dt_font_t *gf = f;
+    const dt_glyph_t *g = next_glyph(&gf, &s);
     if (g) w += g->adv;
   }
   return w;
@@ -262,10 +292,11 @@ static void draw_glyph(int gx, int gy, const dt_font_t *f, const dt_glyph_t *g, 
 
 static void draw_text(const dt_prim_t *p) {
   int x = p->x;
-  for (const char *s = p->u.t.s; *s; s++) {
-    const dt_glyph_t *g = glyph(p->u.t.f, (uint8_t)*s);
+  for (const char *s = p->u.t.s; *s;) {
+    const dt_font_t *f = p->u.t.f;
+    const dt_glyph_t *g = next_glyph(&f, &s);
     if (!g) continue;
-    draw_glyph(x + g->xo, p->y + g->yo, p->u.t.f, g, p->c);
+    draw_glyph(x + g->xo, p->y + g->yo, f, g, p->c);
     x += g->adv;
   }
 }

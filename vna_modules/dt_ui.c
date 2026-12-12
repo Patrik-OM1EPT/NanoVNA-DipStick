@@ -40,8 +40,10 @@ void lcd_set_flip(bool flip);
 #define DT_BAND_NUM      (DT_CFG_BAND & DT_BAND_MASK)
 #define DT_SET_BAND(n)   (DT_CFG_BAND = (uint8_t)((DT_CFG_BAND & ~DT_BAND_MASK) | ((n) & DT_BAND_MASK)))
 #define DT_FLAG_CLASSIC  DT_FLAG_ITU0   // old name kept for the sim's legacy-flag test
-// Theme byte: low nibble theme, high nibble Cable Check coax type
-#define DT_THEME_IDX     ((DT_CFG_THEME & 0x0F) % DT_THEME_COUNT)
+// Theme byte: bits 0-2 theme, bit 3 language (Slovak), high nibble Cable Check coax type.
+// Older firmware only ever stored themes 0-4 there, so bit 3 starts out clear: English.
+#define DT_THEME_IDX     ((DT_CFG_THEME & 0x07) % DT_THEME_COUNT)
+#define DT_THEME_SK      0x08
 #define DT_COAX_IDX      ((DT_CFG_THEME >> 4) % DT_COAX_COUNT)
 
 enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_KEYPAD, V_CHART, V_CABLE, V_HELP, V_CABLE_TBL, V_COAXT, V_ADV };
@@ -112,14 +114,14 @@ static void dt_fv2_set_lcd(const uint8_t id[3]) {
 // U-disk bootloader, and the screen has one way up. Entries past S_COUNT are never
 // listed (their code stays as is); they reuse S_COUNT's number on, so every index
 // stays inside M.items[].
-enum { S_THEME, S_JOG, S_TOUCH, S_REF, S_ITU, S_ABOUT, S_COUNT, S_BRIGHT = S_COUNT, S_SCREEN, S_GEN, S_BACKUP, S_RESTORE, S_DFU };
+enum { S_LANG, S_THEME, S_JOG, S_TOUCH, S_REF, S_ITU, S_ABOUT, S_COUNT, S_BRIGHT = S_COUNT, S_SCREEN, S_GEN, S_BACKUP, S_RESTORE, S_DFU };
 #elif defined(DT_V2)
 // V2_2: no dimmable backlight, no SD card, no H4 generator chip: those entries
 // sit past S_COUNT, so they are never listed (their code stays as is). They
 // start at S_COUNT's own number so the last one stays inside M.items[].
-enum { S_THEME, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_DFU, S_ABOUT, S_COUNT, S_BRIGHT = S_COUNT, S_GEN, S_BACKUP, S_RESTORE };
+enum { S_LANG, S_THEME, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_DFU, S_ABOUT, S_COUNT, S_BRIGHT = S_COUNT, S_GEN, S_BACKUP, S_RESTORE };
 #else
-enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_GEN, S_BACKUP, S_RESTORE, S_DFU, S_ABOUT, S_COUNT };
+enum { S_LANG, S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_GEN, S_BACKUP, S_RESTORE, S_DFU, S_ABOUT, S_COUNT };
 #endif
 
 // ITU region code: FLAGS 0x04 = bit 0, BAND 0x80 = bit 1.
@@ -136,6 +138,26 @@ static void dt_itu_store(int r) {
   else if (r == DT_ITU_R3) { DT_CFG_BAND |= DT_BAND_ITU1; DT_CFG_FLAGS |= DT_FLAG_ITU0; }
 }
 
+// Slovak names of things the shared tables (dt_analyzer.c, also used by DipStick Lite) keep in English
+static const char *dt_bname(int b) {
+  const char *n = dt_bands[b].name;
+  if (dt_lang && !strcmp(n, "Airband")) return "Letecké";
+  if (dt_lang && !strcmp(n, "Marine")) return "Námorné";
+  return n;
+}
+static const char *dt_mode_tr(int mode) {
+  const char *n = dt_mode_name(mode);
+  if (dt_lang && !strcmp(n, "BAND")) return "PÁSMO";
+  if (dt_lang && !strcmp(n, "DIGITAL")) return "DIGI";
+  return n;
+}
+static const char *dt_itu_tr(int region) {
+  static const char *const sk[3] = {"Oblasť 1", "Oblasť 2", "Oblasť 3"};
+  const char *n = dt_itu_name(region);           // "Region 2"
+  return dt_lang && n[7] >= '1' && n[7] <= '3' ? sk[n[7] - '1'] : n;
+}
+static const char *const dt_theme_sk[DT_THEME_COUNT] = {"DT", "NOC", "DEŇ", "FOSFOR", "PRE FARBOSLEPÝCH"};
+
 typedef struct { const char *name, *span; freq_t lo, hi; uint8_t slot; } dt_calrange_t;
 static const dt_calrange_t dt_cal_ranges[] = {
   {"HF ALL",    "1.5\x83" "31 MHz",    1500000,   31000000, 0},
@@ -150,6 +172,10 @@ static const dt_calrange_t dt_cal_ranges[] = {
 };
 #define DT_CAL_PRESETS 3
 #endif
+static const char *dt_range_name(int i) {
+  if (dt_lang && i == 0) return "HF VŠETKY";
+  return dt_cal_ranges[i].name;
+}
 
 static const struct { const char *name, *span; uint8_t first, count; } dt_groups[] = {
   {"HF",             "160m\x83" "10m",   DT_BAND_HF_FIRST,   DT_BAND_VU_FIRST - DT_BAND_HF_FIRST},
@@ -158,6 +184,8 @@ static const struct { const char *name, *span; uint8_t first, count; } dt_groups
   {"Other services", "Air \x80 Marine \x80 GMRS \x80 CB", DT_BAND_SVC_FIRST, DT_BAND_COUNT - DT_BAND_SVC_FIRST},
 };
 #define DT_GROUPS 4
+static const char *dt_group_name(int g) { return g == 3 ? TR(dt_groups[3].name, "Iné služby") : dt_groups[g].name; }
+static const char *dt_group_span(int g) { return g == 3 ? TR(dt_groups[3].span, "Letecké \x80 Námorné \x80 GMRS \x80 CB") : dt_groups[g].span; }
 
 #define DT_MULTI_MAX 10
 static struct {
@@ -208,7 +236,7 @@ static const freq_t dt_tune_steps[] = {100, 1000, 10000, 100000, 1000000};
 #define DT_TUNE_STEPS (int)(sizeof dt_tune_steps / sizeof dt_tune_steps[0])
 
 static dt_model_t M;
-static char dt_cal_name[12];
+static char dt_cal_name[16];
 static char dt_multi_txt[DT_MULTI_MAX][20];
 
 bool dt_ui_active(void) { return U.active; }
@@ -240,16 +268,16 @@ static const char *dt_slot_name(int slot) {
   static char buf[8];
   if (slot < 0) return NULL;
   { const properties_t *p = get_properties(slot);
-    if (p && p->_reserved == DT_CAL_STARTER) return "STARTER"; }
+    if (p && p->_reserved == DT_CAL_STARTER) return TR("STARTER", "ZÁKLADNÁ"); }
   for (int i = 0; i < DT_CAL_PRESETS; i++)
     if (dt_cal_ranges[i].slot == slot) {
       const properties_t *p = get_properties(slot);
       if (p && p->_cal_frequency0 == dt_cal_ranges[i].lo && p->_cal_frequency1 == dt_cal_ranges[i].hi)
-        return dt_cal_ranges[i].name;
+        return dt_range_name(i);
     }
   const properties_t *p = get_properties(slot);
-  if (p && p->_reserved == DT_CAL_IMPORTED) return "IMPORTED";
-  if (p && p->_reserved == DT_CAL_FROM_SD) return "FROM SD";
+  if (p && p->_reserved == DT_CAL_IMPORTED) return TR("IMPORTED", "PRENESENÁ");
+  if (p && p->_reserved == DT_CAL_FROM_SD) return TR("FROM SD", "ZO SD");
   memcpy(buf, "SLOT ", 5);
   dt_fmt_uint(buf + 5, slot);
   return buf;
@@ -384,7 +412,7 @@ static int dt_saved_add(void) {
 
 // "1.20 · 14.050" for a record (MHz, like the multi-band scan)
 static void dt_saved_text(char *t, const dt_saved_t *r) {
-  if (r->swr100 >= 999) { strcpy(t, "HIGH"); return; }
+  if (r->swr100 >= 999) { strcpy(t, TR("HIGH", "VYSOKÉ")); return; }
   char *p = dt_fmt_fixed(t, r->swr100 / 100.0f, 2);
   *p++ = ' '; *p++ = '\x80'; *p++ = ' ';
   dt_fmt_fixed(p, r->f_dip / 1e6f, r->f_dip >= 100000000 ? 2 : 3);
@@ -403,17 +431,84 @@ static const char *const dt_menu_notes[] = {
   "Theme, brightness, screen orientation, jog direction, touch calibration and SD backup.",
   "Charts across the band and Coax Test, for when you want more than the SWR number.",
 };
+static const char *const dt_menu_notes_sk[] = {
+  "Veľké SWR na vašom cieli, najlepšie SWR, šírka 2:1 a rada, či anténu skrátiť alebo predĺžiť.",
+  "Najlepšie SWR v každom pásme skupiny, jedno po druhom. Dobré pre viacpásmové antény.",
+  "Jedna frekvencia naživo: SWR, impedancia a L alebo C. Na ladenie tunera alebo antény.",
+  "Dĺžka, útlm a voľný či skratovaný koniec kábla. Druhý koniec nechajte voľný.",
+  "Výsledky uložené v Kontrole antény. Porovnajte ich so živým meraním a uvidíte zmenu.",
+  "Kalibrácia krok za krokom: OPEN, SHORT a LOAD na PORT 1.",
+  "Jazyk, téma, jas, otočenie obrazovky, smer kolieska, kalibrácia dotyku a záloha na SD.",
+  "Grafy v celom pásme a Impedancia kábla, keď chcete viac než číslo SWR.",
+};
 _Static_assert(sizeof dt_menu_notes / sizeof dt_menu_notes[0] == M_COUNT, "one note per main menu entry");
+_Static_assert(sizeof dt_menu_notes_sk / sizeof dt_menu_notes_sk[0] == M_COUNT, "one Slovak note per main menu entry");
 static const char *const dt_adv_notes[] = {
   "SWR across the band with a marker. Jog moves it, tap the chart to jump.",
   "Impedance on the Smith chart, with the 2:1 circle and a marker.",
   "Resistance and reactance across the band, with a marker.",
   "A cable's impedance (Z0) from open and shorted readings, and its VF if you know the length.",
 };
+static const char *const dt_adv_notes_sk[] = {
+  "SWR v celom pásme so značkou. Koliesko ju posúva, ťuknutím do grafu skočí.",
+  "Impedancia na Smithovom diagrame, s kruhom 2:1 a značkou.",
+  "Odpor a reaktancia v celom pásme, so značkou.",
+  "Impedancia kábla (Z0) z merania voľného a skratovaného konca, aj VF, ak poznáte dĺžku.",
+};
 _Static_assert(sizeof dt_adv_notes / sizeof dt_adv_notes[0] == A_COUNT, "one note per Advanced entry");
+_Static_assert(sizeof dt_adv_notes_sk / sizeof dt_adv_notes_sk[0] == A_COUNT, "one Slovak note per Advanced entry");
 
 // Help pages: '#' starts a heading line, '\n' a new paragraph
-static const char *dt_help_text(uint8_t view) {
+static const char *dt_help_text_sk(uint8_t view) {
+  switch (view) {
+  case V_ADV:      return "#ROZŠÍRENÉ\nTu je viac než jedno číslo SWR: SWR, Smithov diagram a R + jX v celom pásme, každý so značkou, a Impedancia kábla.\n"
+                          "Na kontrolu antény nič z toho netreba, na to je Kontrola antény. SPÄŤ vás vráti do hlavného menu.";
+  case V_MENU:     return
+#if defined(DT_LITEVNA)
+                          "#OVLÁDANIE\nKliknutím kolieska doľava alebo doprava sa posúvate. Podržte ho vpravo na otvorenie, vľavo na návrat. Kde sa píše stlačte koliesko, podržte ho vpravo.\n"
+                          "Môžete aj ťukať na riadky a tlačidlá dole. Ťuknite na nadpis s ? a uvidíte pomoc.\n"
+#elif defined(DT_FV2)
+                          "#OVLÁDANIE\nĽavé a pravé tlačidlo posúvajú (podržaním ďalej), stredné otvára. Podržaním stredného sa vrátite. Kde sa píše koliesko, myslia sa tieto tlačidlá.\n"
+                          "Môžete aj ťukať na riadky a tlačidlá dole. Ťuknite na nadpis s ? a uvidíte pomoc.\n"
+#else
+                          "#OVLÁDANIE\nKolieskom sa posúvate (podržaním ďalej), stlačením otvárate. Podržaním stlačeného sa vrátite.\n"
+                          "Môžete aj ťukať na riadky a tlačidlá dole. Ťuknite na nadpis s ? a uvidíte pomoc.\n"
+#endif
+#ifdef DT_V2
+                          "#PRVÉ SPUSTENIE\nKalibrujte raz pre každý rozsah dielmi OPEN, SHORT a LOAD z balenia. Dovtedy hodnotám neverte.";
+#else
+                          "#PRVÉ SPUSTENIE\nKalibrujte raz pre každý rozsah dielmi OPEN, SHORT a LOAD z balenia. Dovtedy dávajú vstavané ZÁKLADNÉ kalibrácie len hrubé hodnoty.";
+#endif
+  case V_CHECK:    return "#KONTROLA ANTÉNY\nVeľké číslo je SWR na vašom CIELI: DOBRÉ, OK alebo VYSOKÉ, aj v hviezdach. NAJLEPŠIE SWR je najnižší bod merania a kde je.\n"
+                          "#CIEĽ A MÓD\nMÓD je, na čo pásmo použijete (CW, DIGI, SSB, AM, FM). CIEĽ sa presunie do stredu tej časti pásma podľa vašej oblasti ITU.\n"
+                          "Stlačte koliesko alebo ťuknite na MÓD pre ďalší. Ťuknite na CIEĽ a vráti sa do stredu, koliesko ho posúva.\n"
+                          "#SKRACOVANIE\nSKRÁŤTE: minimum je pod cieľom, anténa je dlhá. PREDĹŽTE: je krátka.\n"
+                          "#TLAČIDLÁ\nŠípky menia pásmo, PÁSMO otvorí zoznam, ULOŽIŤ odloží výsledok na porovnanie.";
+  case V_MULTI:    return "#VIAC PÁSIEM\nZmeria postupne každé pásmo skupiny a ukáže najlepšie SWR a jeho frekvenciu. Dobré pre viacpásmové dipóly, EFHW a vertikály.\n"
+                          "SKUPINA vyberie HF, VHF/UHF, LoRa alebo iné služby. Vyberte pásmo a otvorí sa v Kontrole antény.";
+  case V_COAXT:    return "#IMPEDANCIA KÁBLA\nZmeria impedanciu kábla (Z0) a ak poznáte jeho dĺžku, aj činiteľ skrátenia (VF). Hodí sa na neoznačené a domáce káble.\n"
+                          "Merajte s voľným, potom so skratovaným koncom: Z0 = odmocnina z (Z voľný x Z skrat), dĺžku ani VF netreba. Treba HF kalibráciu (a VHF/UHF pre krátke káble).\n"
+                          "POUŽIŤ VF uloží zmerané VF ako vlastné VF pre Kontrolu kábla.";
+  case V_TUNE:     return "#LADENIE\nJedna frekvencia, meraná naživo: na ladenie tunera, prispôsobenia alebo antény, kým sa pozeráte.\n"
+                          "FREKV. (alebo ťuknutie na frekvenciu) ju zadá. Koliesko a " MINUS " / + ju posúvajú o KROK. Biela čiara na ukazovateli je najlepšie SWR odvtedy, čo ste tu.";
+  case V_CABLE:    return "#KONTROLA KÁBLA\nPripojte kábel na PORT 1, druhý koniec nechajte voľný (nič na ňom). Stlačte KÁBEL, ťuknite na typ alebo VLASTNÝ, potom MERAŤ.\n"
+                          "Dĺžka vychádza z činiteľa skrátenia kábla, preto záleží na správnom type.\n"
+                          "Útlm je jedným smerom, celým káblom: na naposledy použitom pásme a pre každé pásmo pod ÚTLM. Riadky LoRa potrebujú kalibráciu LoRa / 33cm.\n"
+                          "Ak je na konci SKRAT, dĺžka je vzdialenosť k nemu: hľadajte tam skrat alebo stlačené miesto.";
+  case V_CHART:    return "#GRAFY\nSWR, Smith a R + jX v celom pásme. Koliesko posúva značku, alebo ťuknite do grafu. Hodnoty značky sú hore.\nStlačte koliesko alebo GRAF pre ďalší graf. Šípky menia pásmo.\n"
+                          "Na Smithovom diagrame je zelený kruh SWR 2:1: vnútri je SWR pod 2.";
+  case V_SAVED:    return "#ULOŽENÉ\nVýsledky uložené v Kontrole antény. Vyberte jeden a jeho krivka sa ukáže pod živým meraním: uvidíte, čo urobila posledná zmena.";
+  case V_SETTINGS: return "#NASTAVENIA\nReferencia 75 " OHM " je pre TV káble a 75 " OHM " antény: SWR a Smithov diagram sa počítajú voči 75 " OHM ". Kalibrujte bežnou 50 " OHM " LOAD.\n"
+                          "#OBLASŤ ITU\nVyberá pásmový plán IARU pre ciele MÓDU a okraje pásiem, ktoré sa líšia (40m, 80m, 160m, 2m, 70cm). Európa je Oblasť 1.\n"
+#ifndef DT_V2
+                          "#SD KARTA\nZáloha na SD skopíruje všetky kalibrácie do priečinka DIPSTICK na karte."
+#endif
+                          ;
+  }
+  return NULL;
+}
+
+static const char *dt_help_text_en(uint8_t view) {
   switch (view) {
   case V_ADV:      return "#ADVANCED\nThe screens here show more than the one SWR number: SWR, the Smith chart and R + jX across the band, each with a marker, and Coax Test for a cable's impedance.\n"
                           "Nothing here is needed to check an antenna. Antenna Check does that. Hold the push, or press BACK, to return to the main menu.";
@@ -460,8 +555,10 @@ static const char *dt_help_text(uint8_t view) {
   }
   return NULL;
 }
+static const char *dt_help_text(uint8_t view) { return dt_lang ? dt_help_text_sk(view) : dt_help_text_en(view); }
 
 static void dt_build_model(void) {
+  dt_lang = (DT_CFG_THEME & DT_THEME_SK) != 0;
   memset(&M, 0, sizeof M);
   M.theme = DT_THEME_IDX;
   M.battery = dt_battery_pct();
@@ -471,27 +568,28 @@ static void dt_build_model(void) {
   M.help = dt_help_text(U.view) != NULL;
   switch (U.view) {
   case V_HELP:
-    M.screen = DT_SCR_HELP; M.title = "HELP";
+    M.screen = DT_SCR_HELP; M.title = TR("HELP", "POMOC");
     M.note = dt_help_text(U.help_from);
     M.help = 0;
-    dt_set_keys("BACK", NULL, NULL, NULL);
+    dt_set_keys(TR("BACK", "SPÄŤ"), NULL, NULL, NULL);
     break;
   case V_MENU: {
-    static const char *const labels[M_COUNT] = {"Antenna Check", "Multi-band Scan", "Tune Mode", "Cable Check", "Saved Results",
-                                                "Calibrate", "Settings", "Advanced"};
+    static const char *const labels[2][M_COUNT] = {
+      {"Antenna Check", "Multi-band Scan", "Tune Mode", "Cable Check", "Saved Results", "Calibrate", "Settings", "Advanced"},
+      {"Kontrola antény", "Viac pásiem", "Ladenie", "Kontrola kábla", "Uložené", "Kalibrácia", "Nastavenia", "Rozšírené"}};
     bool any_cal = dt_own_cal();                   // starters alone still say START HERE
-    M.screen = DT_SCR_MENU; M.title = "MAIN MENU"; M.numbered = 1;
+    M.screen = DT_SCR_MENU; M.title = TR("MAIN MENU", "HLAVNÉ MENU"); M.numbered = 1;
     M.cal = dt_cal_state();
-    for (int i = 0; i < M_COUNT; i++) M.items[i].label = labels[i];
-    M.items[M_CHECK].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
-    M.items[M_MULTI].value = dt_groups[U.multi_group].name;
-    M.items[M_TUNE].value = "one freq";
-    M.items[M_CABLE].value = dt_vf_on() ? "Custom" : dt_coax[DT_COAX_IDX].name;
-    { static char cnt[10]; int n = dt_saved_count();
-      if (n) { char *p = dt_fmt_uint(cnt, n); strcpy(p, " saved"); M.items[M_SAVED].value = cnt; }
-      else M.items[M_SAVED].value = "none"; }
-    M.items[M_ADV].value = "charts, coax";
-    M.items[M_CAL].value = !any_cal ? "START HERE" : dt_cal_state() == 1 ? "OK" : "NEEDED";
+    for (int i = 0; i < M_COUNT; i++) M.items[i].label = labels[dt_lang][i];
+    M.items[M_CHECK].value = dt_band >= 0 ? dt_bname(dt_band) : NULL;
+    M.items[M_MULTI].value = dt_group_name(U.multi_group);
+    M.items[M_TUNE].value = TR("one freq", "1 frekvencia");
+    M.items[M_CABLE].value = dt_vf_on() ? TR("Custom", "Vlastný") : dt_coax[DT_COAX_IDX].name;
+    { static char cnt[16]; int n = dt_saved_count();
+      if (n) { char *p = dt_fmt_uint(cnt, n); strcpy(p, TR(" saved", " uložené")); M.items[M_SAVED].value = cnt; }
+      else M.items[M_SAVED].value = TR("none", "žiadne"); }
+    M.items[M_ADV].value = TR("charts, coax", "grafy, kábel");
+    M.items[M_CAL].value = !any_cal ? TR("START HERE", "ZAČNITE TU") : dt_cal_state() == 1 ? "OK" : TR("NEEDED", "TREBA");
     M.items[M_CAL].value_good = any_cal && dt_cal_state() == 1;
     M.items[M_CAL].value_warn = !M.items[M_CAL].value_good;
     M.n_items = M_COUNT;
@@ -499,43 +597,46 @@ static void dt_build_model(void) {
     if (dt_owner[0]) M.owner = dt_owner;
 #endif
     M.note = !any_cal ? (dt_any_cal_slot() >= 0
-                          ? "Starter calibrations let you measure now, roughly. Calibrate with your kit for real accuracy: about a minute per range."
-                          : "No calibration saved yet. Start with Calibrate: it takes about a minute and you only do it once.")
-                      : dt_menu_notes[U.sel < M_COUNT ? U.sel : 0];
-    dt_set_keys("UP", "DOWN", "BACK", "OPEN");
+                          ? TR("Starter calibrations let you measure now, roughly. Calibrate with your kit for real accuracy: about a minute per range.",
+                               "Základné kalibrácie vám dovolia merať hneď, približne. Pre presnosť kalibrujte svojou súpravou: asi minúta na rozsah.")
+                          : TR("No calibration saved yet. Start with Calibrate: it takes about a minute and you only do it once.",
+                               "Ešte nie je uložená žiadna kalibrácia. Začnite Kalibráciou: trvá asi minútu a robí sa len raz."))
+                      : (dt_lang ? dt_menu_notes_sk : dt_menu_notes)[U.sel < M_COUNT ? U.sel : 0];
+    dt_set_keys(TR("UP", "HORE"), TR("DOWN", "DOLE"), TR("BACK", "SPÄŤ"), TR("OPEN", "OTVORIŤ"));
     break;
   }
   case V_ADV: {
-    static const char *const labels[A_COUNT] = {"SWR Chart", "Smith Chart", "R + jX Chart", "Coax Test"};
-    M.screen = DT_SCR_MENU; M.title = "ADVANCED"; M.numbered = 1;
+    static const char *const labels[2][A_COUNT] = {{"SWR Chart", "Smith Chart", "R + jX Chart", "Coax Test"},
+                                                   {"Graf SWR", "Smithov diagram", "Graf R + jX", "Impedancia kábla"}};
+    M.screen = DT_SCR_MENU; M.title = TR("ADVANCED", "ROZŠÍRENÉ"); M.numbered = 1;
     M.cal = dt_cal_state();
-    for (int i = 0; i < A_COUNT; i++) M.items[i].label = labels[i];
-    M.items[A_SWR].value = M.items[A_SMITH].value = M.items[A_RX].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+    for (int i = 0; i < A_COUNT; i++) M.items[i].label = labels[dt_lang][i];
+    M.items[A_SWR].value = M.items[A_SMITH].value = M.items[A_RX].value = dt_band >= 0 ? dt_bname(dt_band) : NULL;
     M.items[A_COAXT].value = "Z0, VF";
     M.n_items = A_COUNT;
-    M.note = dt_adv_notes[U.sel < A_COUNT ? U.sel : 0];
-    dt_set_keys("UP", "DOWN", "BACK", "OPEN");
+    M.note = (dt_lang ? dt_adv_notes_sk : dt_adv_notes)[U.sel < A_COUNT ? U.sel : 0];
+    dt_set_keys(TR("UP", "HORE"), TR("DOWN", "DOLE"), TR("BACK", "SPÄŤ"), TR("OPEN", "OTVORIŤ"));
     break;
   }
   case V_CHECK: {
-    M.screen = DT_SCR_CHECK; M.title = "ANTENNA CHECK";
-    M.band = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+    M.screen = DT_SCR_CHECK; M.title = TR("ANTENNA CHECK", "KONTROLA ANTÉNY");
+    M.band = dt_band >= 0 ? dt_bname(dt_band) : NULL;
     M.cal = dt_cal_state();
     M.uncal = !dt_cal_ok();
     const dt_saved_t *ref = U.cmp_seq ? dt_saved_find(U.cmp_seq) : NULL;
     if (!ref || ref->band != dt_band) { ref = NULL; U.cmp_seq = 0; }
-    dt_set_keys(DT_KEY_DOWN, ref ? "CLEAR" : "BAND", DT_KEY_UP, M.uncal ? "CAL" : "SAVE");
+    dt_set_keys(DT_KEY_DOWN, ref ? TR("CLEAR", "ZRUŠIŤ") : TR("BAND", "PÁSMO"), DT_KEY_UP, M.uncal ? TR("CAL", "KAL") : TR("SAVE", "ULOŽIŤ"));
     M.keys[4] = "MENU";
     if (ref) {
-      static char title[12], lbl[24];
-      strcpy(title, "COMPARE #"); dt_fmt_uint(title + 9, ref->seq);
+      static char title[16], lbl[24];
+      strcpy(title, TR("COMPARE #", "POROVNANIE #")); dt_fmt_uint(title + strlen(title), ref->seq);
       M.title = title;
-      strcpy(lbl, "was "); dt_saved_text(lbl + 4, ref);
+      strcpy(lbl, TR("was ", "predtým ")); dt_saved_text(lbl + strlen(lbl), ref);
       M.ref_curve = ref->curve; M.ref_n = ref->curve_n; M.ref_f0 = ref->f0; M.ref_f1 = ref->f1; M.ref_label = lbl;
     }
     M.f0 = frequency0; M.f1 = frequency1;
     M.target = dt_target_freq ? dt_target_freq : get_sweep_frequency(ST_CENTER);
-    M.mode = dt_band >= 0 ? dt_mode_name(dt_mode) : NULL;
+    M.mode = dt_band >= 0 ? dt_mode_tr(dt_mode) : NULL;
     if (dt_band >= 0) { M.band_lo = dt_band_lo(dt_band); M.band_hi = dt_band_hi(dt_band); }
     if (U.have) {
       M.flags = U.res.flags; M.swr = U.res.swr; M.r = U.res.r; M.x = U.res.x;
@@ -552,14 +653,14 @@ static void dt_build_model(void) {
   }
   case V_MULTI: {
     int first = dt_groups[U.multi_group].first;
-    M.screen = DT_SCR_LIST; M.title = "MULTI-BAND SCAN";
+    M.screen = DT_SCR_LIST; M.title = TR("MULTI-BAND SCAN", "VIAC PÁSIEM");
     for (int i = 0; i < U.multi_n; i++) {
-      M.items[i].label = dt_bands[first + i].name;
+      M.items[i].label = dt_bname(first + i);
       char *t = dt_multi_txt[i];
       switch (U.multi_state[i]) {
         case 1: {
           if (!(U.multi_swr[i] < 5.0f)) {                  // no usable dip in this band
-            M.items[i].value = "HIGH"; M.items[i].value_warn = 1;
+            M.items[i].value = TR("HIGH", "VYSOKÉ"); M.items[i].value_warn = 1;
             break;
           }
           char *p = dt_fmt_fixed(t, U.multi_swr[i], 2);
@@ -571,131 +672,153 @@ static void dt_build_model(void) {
           M.items[i].stars = dt_stars(U.multi_swr[i]);
           break;
         }
-        case 2: M.items[i].value = "NO CAL"; M.items[i].value_warn = 1; break;
-        case 3: M.items[i].value = "scanning..."; break;
+        case 2: M.items[i].value = TR("NO CAL", "BEZ KAL"); M.items[i].value_warn = 1; break;
+        case 3: M.items[i].value = TR("scanning...", "meriam..."); break;
         default: M.items[i].value = "-"; break;
       }
     }
     M.n_items = U.multi_n;
-    M.note = U.multi_busy ? "Scanning, one band at a time..." :
-             "Best SWR and its frequency in MHz. Select a band to tune it. GROUP picks HF, VHF/UHF, LoRa or other.";
-    dt_set_keys("GROUP", "SCAN", "BACK", "OPEN");
+    M.note = U.multi_busy ? TR("Scanning, one band at a time...", "Meriam, jedno pásmo po druhom...") :
+             TR("Best SWR and its frequency in MHz. Select a band to tune it. GROUP picks HF, VHF/UHF, LoRa or other.",
+                "Najlepšie SWR a jeho frekvencia v MHz. Vyberte pásmo a nalaďte ho. SKUPINA vyberie HF, VHF/UHF, LoRa alebo iné.");
+    dt_set_keys(TR("GROUP", "SKUPINA"), TR("SCAN", "MERAŤ"), TR("BACK", "SPÄŤ"), TR("OPEN", "OTVORIŤ"));
     break;
   }
   case V_GROUPS:
-    M.screen = DT_SCR_LIST; M.title = "BANDS";
-    for (int i = 0; i < DT_GROUPS; i++) { M.items[i].label = dt_groups[i].name; M.items[i].value = dt_groups[i].span; }
+    M.screen = DT_SCR_LIST; M.title = TR("BANDS", "PÁSMA");
+    for (int i = 0; i < DT_GROUPS; i++) { M.items[i].label = dt_group_name(i); M.items[i].value = dt_group_span(i); }
     M.n_items = DT_GROUPS;
-    M.note = "Pick a group, then a band. Bands without a calibration go straight to the calibration steps.";
-    dt_set_keys("UP", "DOWN", "BACK", "SELECT");
+    M.note = TR("Pick a group, then a band. Bands without a calibration go straight to the calibration steps.",
+                "Vyberte skupinu, potom pásmo. Pásmo bez kalibrácie vás pošle rovno na kalibráciu.");
+    dt_set_keys(TR("UP", "HORE"), TR("DOWN", "DOLE"), TR("BACK", "SPÄŤ"), TR("SELECT", "VYBRAŤ"));
     break;
   case V_BANDS: {
-    M.screen = DT_SCR_LIST; M.title = dt_groups[U.group].name;
+    M.screen = DT_SCR_LIST; M.title = dt_group_name(U.group);
     int first = dt_groups[U.group].first, n = dt_groups[U.group].count;
     for (int i = 0; i < n && i < DT_LIST_MAX; i++) {
       int slot = dt_band_cal_slot(first + i);
-      M.items[i].label = dt_bands[first + i].name;
-      M.items[i].value = slot >= 0 ? dt_slot_name(slot) : "NO CAL";
+      M.items[i].label = dt_bname(first + i);
+      M.items[i].value = slot >= 0 ? dt_slot_name(slot) : TR("NO CAL", "BEZ KAL");
       M.items[i].value_warn = slot < 0;
     }
     M.n_items = n;
-    dt_set_keys("UP", "DOWN", "BACK", "SELECT");
+    dt_set_keys(TR("UP", "HORE"), TR("DOWN", "DOLE"), TR("BACK", "SPÄŤ"), TR("SELECT", "VYBRAŤ"));
     break;
   }
   case V_CAL_SETUP:
-    M.screen = DT_SCR_LIST; M.title = "CALIBRATE"; M.cal = dt_cal_ok();
+    M.screen = DT_SCR_LIST; M.title = TR("CALIBRATE", "KALIBRÁCIA"); M.cal = dt_cal_ok();
     for (int i = 0; i < DT_CAL_PRESETS; i++) M.items[i].value = dt_cal_ranges[i].span;
-    M.items[0].label = "HF all bands"; M.items[1].label = "VHF / UHF"; M.items[2].label = "LoRa / 33cm";
+    M.items[0].label = TR("HF all bands", "HF všetky pásma"); M.items[1].label = "VHF / UHF"; M.items[2].label = "LoRa / 33cm";
 #ifdef DT_V2
-    M.items[3].label = "1 to 3 GHz";
+    M.items[3].label = TR("1 to 3 GHz", "1 až 3 GHz");
 #endif
     M.n_items = DT_CAL_PRESETS;
-    if (dt_band >= 0) { M.items[DT_CAL_PRESETS].label = "This band only"; M.items[DT_CAL_PRESETS].value = dt_bands[dt_band].name; M.n_items = DT_CAL_PRESETS + 1; }
-    M.note = "You need the OPEN, SHORT and LOAD from the kit. Takes about a minute, and every band in the range is then ready to measure.";
-    dt_set_keys("UP", "DOWN", "BACK", "START");
+    if (dt_band >= 0) { M.items[DT_CAL_PRESETS].label = TR("This band only", "Len toto pásmo"); M.items[DT_CAL_PRESETS].value = dt_bname(dt_band); M.n_items = DT_CAL_PRESETS + 1; }
+    M.note = TR("You need the OPEN, SHORT and LOAD from the kit. Takes about a minute, and every band in the range is then ready to measure.",
+                "Treba OPEN, SHORT a LOAD zo súpravy. Trvá to asi minútu a potom sú všetky pásma v rozsahu pripravené.");
+    dt_set_keys(TR("UP", "HORE"), TR("DOWN", "DOLE"), TR("BACK", "SPÄŤ"), TR("START", "ŠTART"));
     break;
   case V_CAL_STEP:
     M.screen = DT_SCR_CAL_STEP; M.cal_name = dt_cal_name;
     M.cal_step = U.cal_step; M.cal_done_mask = U.cal_done; M.cal_warn = U.cal_warn; M.cal_busy = U.cal_busy;
     M.key_wide_last = 1;
-    if (U.cal_busy)      dt_set_keys("BACK", "MEASURING", NULL, NULL);
-    else if (U.cal_warn == 4) dt_set_keys("BACK", "IGNORE", "REDO OPEN", NULL);
-    else if (U.cal_warn) dt_set_keys("BACK", "IGNORE", "MEASURE AGAIN", NULL);
-    else                 dt_set_keys("BACK", "MEASURE", NULL, NULL);
+    if (U.cal_busy)      dt_set_keys(TR("BACK", "SPÄŤ"), TR("MEASURING", "MERIAM"), NULL, NULL);
+    else if (U.cal_warn == 4) dt_set_keys(TR("BACK", "SPÄŤ"), TR("IGNORE", "PONECHAŤ"), TR("REDO OPEN", "ZNOVA OPEN"), NULL);
+    else if (U.cal_warn) dt_set_keys(TR("BACK", "SPÄŤ"), TR("IGNORE", "PONECHAŤ"), TR("MEASURE AGAIN", "MERAŤ ZNOVA"), NULL);
+    else                 dt_set_keys(TR("BACK", "SPÄŤ"), TR("MEASURE", "MERAŤ"), NULL, NULL);
     break;
   case V_CAL_DONE: {
-    M.screen = DT_SCR_CAL_DONE; M.title = "CALIBRATE"; M.cal = 1; M.cal_save_bad = U.cal_save_bad;
+    M.screen = DT_SCR_CAL_DONE; M.title = TR("CALIBRATE", "KALIBRÁCIA"); M.cal = 1; M.cal_save_bad = U.cal_save_bad;
     M.cal_name = dt_cal_name; M.cal_lo = cal_frequency0; M.cal_hi = cal_frequency1; M.cal_points = cal_sweep_points;
     int first = -1, last = -1;
     for (int b = 0; b < DT_BAND_COUNT && M.cal_band_n < 12; b++)
       if (dt_band_lo(b) >= cal_frequency0 && dt_band_hi(b) <= cal_frequency1) {
-        M.cal_band_list[M.cal_band_n++] = dt_bands[b].name;
+        M.cal_band_list[M.cal_band_n++] = dt_bname(b);
         if (first < 0) first = b;
         last = b;
       }
     static char span[24];
     if (first >= 0) {
       char *p = span;
-      for (const char *s = dt_bands[first].name; *s; ) *p++ = *s++;
-      if (last != first) { *p++ = ' '; *p++ = '\x83'; *p++ = ' '; for (const char *s = dt_bands[last].name; *s; ) *p++ = *s++; }
+      for (const char *s = dt_bname(first); *s; ) *p++ = *s++;
+      if (last != first) { *p++ = ' '; *p++ = '\x83'; *p++ = ' '; for (const char *s = dt_bname(last); *s; ) *p++ = *s++; }
       *p = 0;
       M.cal_bands = span;
     } else M.cal_bands = "-";
     M.key_wide_last = 1;
-    dt_set_keys("REDO", "MENU", "ANTENNA CHECK", NULL);
+    dt_set_keys(TR("REDO", "ZNOVA"), "MENU", TR("ANTENNA CHECK", "KONTROLA ANTÉNY"), NULL);
     break;
   }
   case V_SETTINGS: {
     static char bright[8];
     char *p = dt_fmt_uint(bright, config._brightness); p[0] = '%'; p[1] = 0;
-    M.screen = DT_SCR_LIST; M.title = "SETTINGS";
-    M.items[S_THEME].label = "Theme";               M.items[S_THEME].value = dt_themes[M.theme].name;
-    M.items[S_BRIGHT].label = "Brightness";         M.items[S_BRIGHT].value = bright;
+    const bool rot = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) != 0;
+    M.screen = DT_SCR_LIST; M.title = TR("SETTINGS", "NASTAVENIA");
+    // Named in both languages, so it can be found whichever one is on the screen
+    M.items[S_LANG].label = TR("Language / Jazyk", "Jazyk / Language");
+    M.items[S_LANG].value = TR("English", "Slovenčina");
+    M.items[S_THEME].label = TR("Theme", "Téma");    M.items[S_THEME].value = dt_lang ? dt_theme_sk[M.theme] : dt_themes[M.theme].name;
+    M.items[S_BRIGHT].label = TR("Brightness", "Jas"); M.items[S_BRIGHT].value = bright;
+    M.items[S_SCREEN].label = TR("Screen", "Obrazovka");
 #if defined(DT_LITEVNA)
-    M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Flipped" : "Normal";
+    M.items[S_SCREEN].value = rot ? TR("Flipped", "Otočená") : TR("Normal", "Normálna");
 #elif defined(DT_V2)
     // The SAA-2N's panel sits the other way round from the H4's: its upright
     // view is the alternative rotation, which the V2 host sets as its default
-    M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Normal" : "Flipped";
+    M.items[S_SCREEN].value = rot ? TR("Normal", "Normálna") : TR("Flipped", "Otočená");
 #else
-    M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Flipped" : "Ports on top";
+    M.items[S_SCREEN].value = rot ? TR("Flipped", "Otočená") : TR("Ports on top", "Porty hore");
 #endif
-    M.items[S_JOG].label = "Jog direction";         M.items[S_JOG].value = (DT_CFG_FLAGS & DT_FLAG_JOG_REV) ? "Reversed" : "Normal";
+    M.items[S_JOG].label = TR("Jog direction", "Smer kolieska");
+    M.items[S_JOG].value = (DT_CFG_FLAGS & DT_FLAG_JOG_REV) ? TR("Reversed", "Opačný") : TR("Normal", "Normálny");
+    M.items[S_TOUCH].label = TR("Touch calibration", "Kalibrácia dotyku");
 #ifdef DT_FV2
-    M.items[S_TOUCH].label = "Touch calibration";   M.items[S_TOUCH].value = "3 crosses";
+    M.items[S_TOUCH].value = TR("3 crosses", "3 krížiky");
 #else
-    M.items[S_TOUCH].label = "Touch calibration";   M.items[S_TOUCH].value = "landscape";
+    M.items[S_TOUCH].value = TR("landscape", "na šírku");
 #endif
-    M.items[S_BACKUP].label = "Back up to SD";       M.items[S_BACKUP].value = U.sel == S_BACKUP && U.sd_msg ? U.sd_msg : "calibrations";
-    M.items[S_RESTORE].label = "Restore from SD";    M.items[S_RESTORE].value = U.sd_armed ? "press again" :
-                                                     U.sel == S_RESTORE && U.sd_msg ? U.sd_msg : "replaces slots";
+    M.items[S_BACKUP].label = TR("Back up to SD", "Záloha na SD");
+    M.items[S_BACKUP].value = U.sel == S_BACKUP && U.sd_msg ? U.sd_msg : TR("calibrations", "kalibrácie");
+    M.items[S_RESTORE].label = TR("Restore from SD", "Obnova zo SD");
+    M.items[S_RESTORE].value = U.sd_armed ? TR("press again", "stlačte znova") :
+                               U.sel == S_RESTORE && U.sd_msg ? U.sd_msg : TR("replaces slots", "prepíše sloty");
     M.items[S_RESTORE].value_warn = U.sd_armed;
-    M.items[S_REF].label = "Reference";             M.items[S_REF].value = (DT_CFG_FLAGS & DT_FLAG_Z75) ? "75 " OHM : "50 " OHM;
-    M.items[S_ITU].label = "ITU region";            M.items[S_ITU].value = dt_itu_name(dt_itu);
+    M.items[S_REF].label = TR("Reference", "Referencia"); M.items[S_REF].value = (DT_CFG_FLAGS & DT_FLAG_Z75) ? "75 " OHM : "50 " OHM;
+    M.items[S_ITU].label = TR("ITU region", "Oblasť ITU"); M.items[S_ITU].value = dt_itu_tr(dt_itu);
     { static const char *const gen[3] = {"Si5351", "MS5351", "SWC5351"};
-      M.items[S_GEN].label = "Generator chip";      M.items[S_GEN].value = gen[config._band_mode < 3 ? config._band_mode : 0]; }
-    M.items[S_DFU].label = "Firmware update";       M.items[S_DFU].value = U.dfu_armed ? "press again" : "DFU mode";
+      M.items[S_GEN].label = TR("Generator chip", "Čip generátora"); M.items[S_GEN].value = gen[config._band_mode < 3 ? config._band_mode : 0]; }
+    M.items[S_DFU].label = TR("Firmware update", "Nový firmvér");
+    M.items[S_DFU].value = U.dfu_armed ? TR("press again", "stlačte znova") : TR("DFU mode", "režim DFU");
     M.items[S_DFU].value_warn = U.dfu_armed;
-    M.items[S_ABOUT].label = "About";
+    M.items[S_ABOUT].label = TR("About", "O programe");
     M.n_items = S_COUNT;
-    M.note = U.sel == S_BACKUP || U.sel == S_RESTORE
-           ? "Calibrations go to the card's DIPSTICK folder, one file per slot. Restore puts them back."
-           : U.sel == S_GEN ? "Must match the H4's oscillator chip (most new ones are MS5351). Wrong = bad readings above 300 MHz."
-           : U.sel == S_DFU ? "Press twice: the screen goes dark, ready for a new firmware over USB. Switch off and on to cancel."
-           : U.sel == S_REF ? "75 " OHM " for TV coax and 75 " OHM " antennas. Calibrate with the usual 50 " OHM " LOAD."
-           : U.sel == S_ITU ? "IARU Region 1 Europe/Africa, 2 Americas, 3 Asia-Pacific. Sets Antenna Check MODE targets and band edges."
+    M.note = U.sel == S_LANG ? "Slovenčina alebo angličtina. Slovak or English."
+           : U.sel == S_BACKUP || U.sel == S_RESTORE
+           ? TR("Calibrations go to the card's DIPSTICK folder, one file per slot. Restore puts them back.",
+                "Kalibrácie idú do priečinka DIPSTICK na karte, jeden súbor na slot. Obnova ich vráti späť.")
+           : U.sel == S_GEN ? TR("Must match the H4's oscillator chip (most new ones are MS5351). Wrong = bad readings above 300 MHz.",
+                                 "Musí sedieť s čipom v H4 (nové majú väčšinou MS5351). Zlý čip = zlé hodnoty nad 300 MHz.")
+           : U.sel == S_DFU ? TR("Press twice: the screen goes dark, ready for a new firmware over USB. Switch off and on to cancel.",
+                                 "Stlačte dvakrát: obrazovka zhasne a čaká na nový firmvér cez USB. Zrušíte vypnutím a zapnutím.")
+           : U.sel == S_REF ? TR("75 " OHM " for TV coax and 75 " OHM " antennas. Calibrate with the usual 50 " OHM " LOAD.",
+                                 "75 " OHM " pre TV káble a 75 " OHM " antény. Kalibrujte bežnou 50 " OHM " LOAD.")
+           : U.sel == S_ITU ? TR("IARU Region 1 Europe/Africa, 2 Americas, 3 Asia-Pacific. Sets Antenna Check MODE targets and band edges.",
+                                 "IARU Oblasť 1 Európa a Afrika, 2 Amerika, 3 Ázia. Určuje ciele MÓDU a okraje pásiem.")
 #if defined(DT_FV2)
-           : "CHANGE steps through each setting. Jog direction swaps what the left and right keys do.";
+           : TR("CHANGE steps through each setting. Jog direction swaps what the left and right keys do.",
+                "ZMENIŤ prepína nastavenie. Smer kolieska vymení ľavé a pravé tlačidlo.");
 #elif defined(DT_V2)
-           : "CHANGE steps through each setting. Screen: change it if the picture is upside down.";
+           : TR("CHANGE steps through each setting. Screen: change it if the picture is upside down.",
+                "ZMENIŤ prepína nastavenie. Obrazovka: zmeňte, ak je obraz hore nohami.");
 #else
-           : "CHANGE steps through each setting. Screen: pick Flipped if the picture is upside down with the ports on top.";
+           : TR("CHANGE steps through each setting. Screen: pick Flipped if the picture is upside down with the ports on top.",
+                "ZMENIŤ prepína nastavenie. Obrazovka: zvoľte Otočená, ak je obraz s portami hore hore nohami.");
 #endif
-    dt_set_keys("UP", "DOWN", "BACK", "CHANGE");
+    dt_set_keys(TR("UP", "HORE"), TR("DOWN", "DOLE"), TR("BACK", "SPÄŤ"), TR("CHANGE", "ZMENIŤ"));
     break;
   }
   case V_ABOUT:
-    M.screen = DT_SCR_ABOUT; M.title = "ABOUT";
+    M.screen = DT_SCR_ABOUT; M.title = TR("ABOUT", "O PROGRAME");
     M.stamp = U.about_taps >= 5;                     // easter egg: tap the About screen 5 times
 #if defined(DT_FV2)
     M.version = dt_fv2_about[0] ? dt_fv2_about : DT_VERSION " \x80 " DT_FV2_NAME DT_FV2_VERSION;
@@ -706,14 +829,14 @@ static void dt_build_model(void) {
 #else
     M.version = DT_VERSION " \x80 NanoVNA-D 1.2.52";
 #endif
-    dt_set_keys("BACK", NULL, NULL, NULL);
+    dt_set_keys(TR("BACK", "SPÄŤ"), NULL, NULL, NULL);
     break;
   case V_TUNE:
-    M.screen = DT_SCR_TUNE; M.title = "TUNE";
+    M.screen = DT_SCR_TUNE; M.title = TR("TUNE", "LADENIE");
     M.cal = U.tune_cal >= 0;
     M.uncal = U.tune_cal < 0;
     for (int b = 0; b < DT_BAND_COUNT; b++)
-      if (U.tune_f >= dt_band_lo(b) && U.tune_f <= dt_band_hi(b)) { M.band = dt_bands[b].name; break; }
+      if (U.tune_f >= dt_band_lo(b) && U.tune_f <= dt_band_hi(b)) { M.band = dt_bname(b); break; }
     M.tune_f = U.tune_f; M.tune_step = dt_tune_steps[U.tune_step];
     if (U.tune_have) {
       M.flags = DTM_VALID | (U.tune_swr > 50.0f || U.tune_swr != U.tune_swr ? DTM_OPEN : 0);
@@ -721,14 +844,15 @@ static void dt_build_model(void) {
       M.tune_best = U.tune_best;
       if (!(M.flags & DTM_OPEN) && !M.uncal) M.stars = dt_stars(U.tune_swr);
     }
-    dt_set_keys("STEP", "\x81", "+", "FREQ");
+    dt_set_keys(TR("STEP", "KROK"), "\x81", "+", TR("FREQ", "FREKV."));
     M.keys[4] = "MENU";
     break;
   case V_CHART: {
-    static const char *const titles[DT_CHART_COUNT] = {"SWR CHART", "SMITH CHART", "R + jX CHART"};
-    M.screen = DT_SCR_CHART; M.title = titles[U.chart];
+    static const char *const titles[2][DT_CHART_COUNT] = {{"SWR CHART", "SMITH CHART", "R + jX CHART"},
+                                                          {"GRAF SWR", "SMITHOV DIAGRAM", "GRAF R + jX"}};
+    M.screen = DT_SCR_CHART; M.title = titles[dt_lang][U.chart];
     M.chart = U.chart;
-    M.band = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+    M.band = dt_band >= 0 ? dt_bname(dt_band) : NULL;
     M.cal = dt_cal_state();
     M.f0 = frequency0; M.f1 = frequency1;
     if (dt_band >= 0) { M.band_lo = dt_band_lo(dt_band); M.band_hi = dt_band_hi(dt_band); }
@@ -755,8 +879,8 @@ static void dt_build_model(void) {
       M.swr = dt_swr_point(k);
       M.mk_f = getFrequency(k);
     }
-    M.note = !M.cal ? "NO CAL: readings are rough" : "Jog moves the marker. Push: next chart";
-    dt_set_keys(DT_KEY_DOWN, "CHART", DT_KEY_UP, "MENU");
+    M.note = !M.cal ? TR("NO CAL: readings are rough", "BEZ KAL: hodnoty sú len odhad") : TR("Jog moves the marker. Push: next chart", "Koliesko posúva značku. Stlačenie: ďalší graf");
+    dt_set_keys(DT_KEY_DOWN, TR("CHART", "GRAF"), DT_KEY_UP, "MENU");
     break;
   }
   case V_CABLE: {
@@ -766,8 +890,8 @@ static void dt_build_model(void) {
     if (ci < 0 || ci >= DT_COAX_COUNT) ci = 0;
     float vf = dt_coax[ci].vf;
     const char *cname = dt_coax[ci].name;
-    if (!U.cab_pick && !U.vf_edit && dt_vf_on()) { vf = dt_vf_hh() / 100.0f; cname = "Custom"; }
-    M.screen = DT_SCR_CABLE; M.title = U.vf_edit ? "CUSTOM VF" : "CABLE CHECK";
+    if (!U.cab_pick && !U.vf_edit && dt_vf_on()) { vf = dt_vf_hh() / 100.0f; cname = TR("Custom", "Vlastný"); }
+    M.screen = DT_SCR_CABLE; M.title = U.vf_edit ? TR("CUSTOM VF", "VLASTNÉ VF") : TR("CABLE CHECK", "KONTROLA KÁBLA");
     M.cal = dt_any_cal_slot() >= 0;
     M.cab_busy = U.cab_busy; M.cab_nocal = U.cab_nocal;
     M.cab_flags = U.cab.flags;
@@ -776,7 +900,7 @@ static void dt_build_model(void) {
     M.cab_feet = !(DT_CFG_FLAGS & DT_FLAG_METRES);
     M.cab_loss_hf = U.cab_loss_hf; M.cab_loss_vhf = U.cab_loss_vhf;
     if (U.cab_band >= 0 && U.cab_loss_band >= 0) {
-      M.cab_band = dt_bands[U.cab_band].name; M.cab_loss_band = U.cab_loss_band;
+      M.cab_band = dt_bname(U.cab_band); M.cab_loss_band = U.cab_loss_band;
       M.cab_band_hf = dt_band_hi(U.cab_band) < 45000000;
     }
     M.coax_open = U.cab_pick && !U.vf_edit;
@@ -785,35 +909,40 @@ static void dt_build_model(void) {
     for (int i = 0; i < M.coax_n; i++) { M.coax_name[i] = dt_coax[i].name; M.coax_vf[i] = dt_coax[i].vf; }
     M.vf_edit = U.vf_edit; M.vf_n = U.vf_n; M.vf_d0 = U.vf_d0; M.vf_d1 = U.vf_d1;
     M.vf_key = U.vf_key; M.vf_err = U.vf_err;
-    if (U.vf_edit)       dt_set_keys("CANCEL", "OK", NULL, NULL);
-    else if (U.cab_pick) dt_set_keys("CANCEL", "CUSTOM", "SELECT", NULL);
-    else                 dt_set_keys("COAX", M.cab_feet ? "M" : "FT", "TABLE", "MENU");
-    if (!U.cab_pick && !U.vf_edit) M.keys[4] = "MEASURE";
+    if (U.vf_edit)       dt_set_keys(TR("CANCEL", "ZRUŠIŤ"), "OK", NULL, NULL);
+    else if (U.cab_pick) dt_set_keys(TR("CANCEL", "ZRUŠIŤ"), TR("CUSTOM", "VLASTNÝ"), TR("SELECT", "VYBRAŤ"), NULL);
+    else                 dt_set_keys(TR("COAX", "KÁBEL"), M.cab_feet ? "M" : "FT", TR("TABLE", "ÚTLM"), "MENU");
+    if (!U.cab_pick && !U.vf_edit) M.keys[4] = TR("MEASURE", "MERAŤ");
     M.key_wide_last = 1;
     break;
   }
   case V_COAXT: {
     static char len[12], stepv[12];
     bool feet = !(DT_CFG_FLAGS & DT_FLAG_METRES);
-    M.screen = DT_SCR_COAXT; M.title = "COAX TEST";
+    M.screen = DT_SCR_COAXT; M.title = TR("COAX TEST", "IMPEDANCIA KÁBLA");
     M.cx_step = U.cx_step; M.cx_busy = U.cx_busy;
     M.cx_unit = feet ? "ft" : "m";
     if (U.cx_len10) { dt_fmt_fixed(len, U.cx_len10 / 10.0f, 1); M.cx_len = len; }
     { static const char *const st[3] = {"0.1", "1", "10"}; char *p = dt_cat(stepv, st[U.cx_lstep % 3]); p = dt_cat(p, " "); dt_cat(p, M.cx_unit); M.cx_stepv = stepv; }
-    static const char *const msgs[] = {NULL,
+    static const char *const msgs[2][6] = {{NULL,
       "No reading: calibrate HF all bands first (and VHF/UHF for short cables).",
       "Most of the signal is soaked up at the far end: take the antenna or load off.",
       "Too long for this sweep to measure.",
       "The far end doesn't read as a short. Check the short and press MEASURE again.",
-      "The far end reads as a short. Open it (if it is open, the cable has a fault) and press MEASURE again."};
-    M.cx_msg = U.cx_err < 6 ? msgs[U.cx_err] : NULL;
+      "The far end reads as a short. Open it (if it is open, the cable has a fault) and press MEASURE again."}, {NULL,
+      "Žiadne meranie: najprv kalibrujte HF všetky pásma (a VHF/UHF pre krátke káble).",
+      "Takmer celý signál sa stratí na konci: odpojte anténu alebo záťaž.",
+      "Kábel je príliš dlhý na toto meranie.",
+      "Na konci nie je skrat. Skontrolujte skrat a stlačte znova MERAŤ.",
+      "Na konci je skrat. Odpojte ho (ak je koniec voľný, kábel má chybu) a stlačte znova MERAŤ."}};
+    M.cx_msg = U.cx_err < 6 ? msgs[dt_lang][U.cx_err] : NULL;
     M.cx_z0 = U.cx_z0; M.cx_delay = U.cx.delay / 2;
     float lm = dt_cx_len_m();
     M.cx_vf = lm > 0 && U.cx.delay > 0 ? 2.0f * lm / (DT_C_MPS * U.cx.delay) : 0;
-    if (U.cx_step == 0)      { dt_set_keys("MENU", "STEP", "\x81", "+"); M.keys[4] = "NEXT"; }
-    else if (U.cx_step < 3)  { dt_set_keys("BACK", "MEASURE", NULL, NULL); M.key_wide_last = 1; }
-    else if (dt_cx_vf_ok())  dt_set_keys("AGAIN", feet ? "M" : "FT", "USE VF", "MENU");
-    else                     dt_set_keys("AGAIN", feet ? "M" : "FT", "MENU", NULL);
+    if (U.cx_step == 0)      { dt_set_keys("MENU", TR("STEP", "KROK"), "\x81", "+"); M.keys[4] = TR("NEXT", "ĎALEJ"); }
+    else if (U.cx_step < 3)  { dt_set_keys(TR("BACK", "SPÄŤ"), TR("MEASURE", "MERAŤ"), NULL, NULL); M.key_wide_last = 1; }
+    else if (dt_cx_vf_ok())  dt_set_keys(TR("AGAIN", "ZNOVA"), feet ? "M" : "FT", TR("USE VF", "POUŽIŤ VF"), "MENU");
+    else                     dt_set_keys(TR("AGAIN", "ZNOVA"), feet ? "M" : "FT", "MENU", NULL);
     break;
   }
   case V_CABLE_TBL: {
@@ -822,7 +951,7 @@ static void dt_build_model(void) {
     float len = DT_C_MPS * vf_now * U.cab.delay / 2;
     bool feet = !(DT_CFG_FLAGS & DT_FLAG_METRES);
     bool ok = (U.cab.flags & DT_CABLE_VALID) && !(U.cab.flags & DT_CABLE_LOADED) && !(U.cab.flags & DT_CABLE_ALIAS) && len > 0.5f;
-    M.screen = DT_SCR_LIST; M.title = "CABLE LOSS";
+    M.screen = DT_SCR_LIST; M.title = TR("CABLE LOSS", "ÚTLM KÁBLA");
     for (int i = 0; i < DT_LOSS_TBL; i++) {
       M.items[i].label = dt_loss_tbl[i].name;
       if (U.cab_tbl[i] < 0 || !U.cab.flags || (U.cab.flags & DT_CABLE_LOADED)) { M.items[i].value = "-"; continue; }
@@ -836,23 +965,23 @@ static void dt_build_model(void) {
     }
     M.n_items = DT_LOSS_TBL;
     M.sel = 0xFF;                                  // nothing to select
-    dt_set_keys("BACK", NULL, NULL, NULL);
+    dt_set_keys(TR("BACK", "SPÄŤ"), NULL, NULL, NULL);
     break;
   }
   case V_KEYPAD:
-    M.screen = DT_SCR_KEYPAD; M.title = "ENTER FREQUENCY";
+    M.screen = DT_SCR_KEYPAD; M.title = TR("ENTER FREQUENCY", "ZADAJTE FREKVENCIU");
     M.kp_text = U.kp;
     M.kp_err = U.kp_err;
-    dt_set_keys("BACK", "kHz", "MHz", NULL);
+    dt_set_keys(TR("BACK", "SPÄŤ"), "kHz", "MHz", NULL);
     break;
   case V_SAVED: {
-    static char lbl[DT_SAVED_MAX][12];
+    static char lbl[DT_SAVED_MAX][16];   // "#10  Letecké"
     int n = dt_saved_count();
-    M.screen = DT_SCR_LIST; M.title = "SAVED RESULTS";
+    M.screen = DT_SCR_LIST; M.title = TR("SAVED RESULTS", "ULOŽENÉ VÝSLEDKY");
     for (int i = 0; i < n; i++) {
       const dt_saved_t *r = &DT_SAVED_AREA[i];
       char *p = lbl[i]; *p++ = '#'; p = dt_fmt_uint(p, r->seq); *p++ = ' '; *p++ = ' ';
-      strcpy(p, dt_bands[r->band].name);
+      strcpy(p, dt_bname(r->band));
       M.items[i].label = lbl[i];
       dt_saved_text(dt_multi_txt[i], r);
       M.items[i].value = dt_multi_txt[i];
@@ -861,11 +990,13 @@ static void dt_build_model(void) {
       M.items[i].value_warn = r->swr100 > 200;
     }
     M.n_items = n;
-    M.note = n ? "COMPARE lays the saved curve under a live sweep of the same band. The newest 10 are kept."
-               : "Nothing saved yet. In Antenna Check, press SAVE to keep a result to compare against later.";
+    M.note = n ? TR("COMPARE lays the saved curve under a live sweep of the same band. The newest 10 are kept.",
+                    "POROVNAŤ ukáže uloženú krivku pod živým meraním toho istého pásma. Ostáva 10 najnovších.")
+               : TR("Nothing saved yet. In Antenna Check, press SAVE to keep a result to compare against later.",
+                    "Zatiaľ nič. V Kontrole antény stlačte ULOŽIŤ a výsledok si odložíte na porovnanie.");
     M.key_wide_last = 1;
-    if (n) dt_set_keys(U.del_armed ? "DELETE?" : "DELETE", "BACK", "COMPARE", NULL);
-    else   dt_set_keys("BACK", NULL, NULL, NULL);
+    if (n) dt_set_keys(U.del_armed ? TR("DELETE?", "ZMAZAŤ?") : TR("DELETE", "ZMAZAŤ"), TR("BACK", "SPÄŤ"), TR("COMPARE", "POROVNAŤ"), NULL);
+    else   dt_set_keys(TR("BACK", "SPÄŤ"), NULL, NULL, NULL);
     break;
   }
   }
@@ -1016,10 +1147,10 @@ static void dt_cal_begin(uint8_t range) {
   U.cal_range = range;
   if (range < DT_CAL_PRESETS) {
     lo = dt_cal_ranges[range].lo; hi = dt_cal_ranges[range].hi;
-    strcpy(dt_cal_name, dt_cal_ranges[range].name);
+    strcpy(dt_cal_name, dt_range_name(range));
   } else {
     dt_view_range(dt_band, &lo, &hi);
-    strcpy(dt_cal_name, dt_bands[dt_band].name);
+    strcpy(dt_cal_name, dt_bname(dt_band));
   }
   set_sweep_points(SWEEP_POINTS_MAX);
   set_sweep_frequency(ST_START, lo);
@@ -1557,7 +1688,7 @@ static int dt_sd_restore(uint8_t mark) { (void)mark; return -1; }
 
 static void dt_sd_result(int n, const char *what) {
   static char msg[16];
-  if (n < 0) { U.sd_msg = "no card"; return; }
+  if (n < 0) { U.sd_msg = TR("no card", "chýba karta"); return; }
   char *p = dt_fmt_uint(msg, n); strcpy(p, what);
   U.sd_msg = msg;
 }
@@ -1636,9 +1767,9 @@ static void dt_kp_enter(uint32_t unit) {
   if (!U.kp[0]) { dt_go(V_TUNE, 0); return; }      // nothing typed: back unchanged
   if (f < DT_KP_MIN || f > FREQUENCY_MAX) {
 #ifdef DT_V2
-    U.kp_err = f && f < DT_KP_MIN ? "Too low: 10 kHz or more" : "Too high for this unit";
+    U.kp_err = f && f < DT_KP_MIN ? TR("Too low: 10 kHz or more", "Príliš nízka: aspoň 10 kHz") : TR("Too high for this unit", "Príliš vysoká pre tento prístroj");
 #else
-    U.kp_err = f && f < DT_KP_MIN ? "Too low: 10 kHz or more" : "Too high for the H4";
+    U.kp_err = f && f < DT_KP_MIN ? TR("Too low: 10 kHz or more", "Príliš nízka: aspoň 10 kHz") : TR("Too high for the H4", "Príliš vysoká pre H4");
 #endif
     U.dirty = true;
     return;
@@ -1702,7 +1833,8 @@ static void dt_select(void) {
   case V_CAL_DONE:  dt_open_check(); break;
   case V_SETTINGS:
     switch (U.sel) {
-      case S_THEME:  DT_CFG_THEME = (DT_CFG_THEME & 0xF0) | ((DT_THEME_IDX + 1) % DT_THEME_COUNT); break;
+      case S_THEME:  DT_CFG_THEME = (DT_CFG_THEME & (0xF0 | DT_THEME_SK)) | ((DT_THEME_IDX + 1) % DT_THEME_COUNT); break;
+      case S_LANG:   DT_CFG_THEME ^= DT_THEME_SK; dt_lang = (DT_CFG_THEME & DT_THEME_SK) != 0; break;
       case S_BRIGHT: config._brightness = config._brightness >= 100 ? 25 : config._brightness + 25 - config._brightness % 25;
 #ifdef __LCD_BRIGHTNESS__
                      lcd_setBrightness(config._brightness);
@@ -1727,10 +1859,10 @@ static void dt_select(void) {
         ui_enter_dfu();
 #endif
         return;
-      case S_BACKUP:  U.sd_armed = 0; dt_sd_result(dt_sd_backup(), " saved"); U.dirty = true; return;
+      case S_BACKUP:  U.sd_armed = 0; dt_sd_result(dt_sd_backup(), TR(" saved", " uložené")); U.dirty = true; return;
       case S_RESTORE:
         if (!U.sd_armed) { U.sd_armed = 1; U.sd_msg = NULL; U.dirty = true; return; }   // first press asks
-        U.sd_armed = 0; dt_sd_result(dt_sd_restore(0), " restored"); U.dirty = true; return;
+        U.sd_armed = 0; dt_sd_result(dt_sd_restore(0), TR(" restored", " obnovené")); U.dirty = true; return;
       case S_ABOUT:  dt_go(V_ABOUT, 0); return;
     }
     dt_save_config();

@@ -2924,3 +2924,6 @@ static const uint8_t dt_font_star24_b[448] = {
 };
 const dt_font_t dt_font_star24 = {dt_font_star24_g, dt_font_star24_b, 0x84, 0x84, 30, 23, 0};
 
+
+// The Slovak letters (tools/dtfont_sk.py): only builds that draw them keep them
+#include "dt_fonts_sk_x15.c"

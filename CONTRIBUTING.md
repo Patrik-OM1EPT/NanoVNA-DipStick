@@ -73,6 +73,14 @@ mixed one has to wait until every part of it can be checked.
   stored in `config._reserved` before adding one.
 - **No personal information or local paths** in code, comments or commits.
 - Text on screen: short, plain English, no jargon where a plain word works.
+- **Every text on the shared screens has a Slovak version.** Write it as
+  `TR("English", "Slovensky")` (UTF-8 is fine in the source). Keep the Slovak as
+  plain as the English, use the polite form ("Stlačte"), and leave SWR, PORT 1 and
+  OPEN / SHORT / LOAD as they are. If you can't write Slovak, put the English in
+  both and say so in the pull request: someone will translate it. The simulators
+  check every screen in both languages; on the F V2, a letter no other Slovak text
+  used needs `tools/dtfont_sk.py NANOVNA_F_V2 1.5 vna_modules/dt_ui.c vna_modules/dt_screens.c`
+  (the simulator says so: "missing letters").
 
 ## License
 
