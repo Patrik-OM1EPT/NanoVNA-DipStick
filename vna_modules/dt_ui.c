@@ -79,6 +79,7 @@ enum { M_CHECK, M_MULTI, M_TUNE, M_CABLE, M_SAVED, M_CAL, M_SETTINGS, M_ADV, M_C
 enum { A_SWR, A_SMITH, A_RX, A_COAXT, A_COUNT };
 #define DT_VERSION "DT-1.14"      // shown on the About screen (H4 and V2 builds)
 #define DT_FV2_VERSION "V0.15"    // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
+#define DT_LV_VERSION "V0.1"      // the LiteVNA 64 port's own version (the same number is in LITEVNA_64/Makefile)
 #if defined(DT_FV2)
 #ifdef DT_FV3                     // NanoVNA-F V3: its own version number (the same number is in NANOVNA_F_V2/Makefile)
 #undef DT_FV2_VERSION
@@ -417,7 +418,10 @@ static const char *dt_help_text(uint8_t view) {
   case V_ADV:      return "#ADVANCED\nThe screens here show more than the one SWR number: SWR, the Smith chart and R + jX across the band, each with a marker, and Coax Test for a cable's impedance.\n"
                           "Nothing here is needed to check an antenna. Antenna Check does that. Hold the push, or press BACK, to return to the main menu.";
   case V_MENU:     return
-#ifdef DT_FV2
+#if defined(DT_LITEVNA)
+                          "#GETTING AROUND\nClick the jog left or right to move. Hold it right to open, hold it left to go back. Where a page says push the jog, hold it right.\n"
+                          "You can also tap rows and the keys along the bottom. Tap a title with a ? for its help page.\n"
+#elif defined(DT_FV2)
                           "#GETTING AROUND\nThe left and right keys move (hold one to keep going), the middle key opens. Hold the middle key to go back. Where a screen says jog, it means those keys.\n"
                           "You can also tap rows and the keys along the bottom. Tap a title with a ? for its help page.\n"
 #else
@@ -647,7 +651,9 @@ static void dt_build_model(void) {
     M.screen = DT_SCR_LIST; M.title = "SETTINGS";
     M.items[S_THEME].label = "Theme";               M.items[S_THEME].value = dt_themes[M.theme].name;
     M.items[S_BRIGHT].label = "Brightness";         M.items[S_BRIGHT].value = bright;
-#ifdef DT_V2
+#if defined(DT_LITEVNA)
+    M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Flipped" : "Normal";
+#elif defined(DT_V2)
     // The SAA-2N's panel sits the other way round from the H4's: its upright
     // view is the alternative rotation, which the V2 host sets as its default
     M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Normal" : "Flipped";
@@ -693,6 +699,8 @@ static void dt_build_model(void) {
     M.stamp = U.about_taps >= 5;                     // easter egg: tap the About screen 5 times
 #if defined(DT_FV2)
     M.version = dt_fv2_about[0] ? dt_fv2_about : DT_VERSION " \x80 " DT_FV2_NAME DT_FV2_VERSION;
+#elif defined(DT_LITEVNA)
+    M.version = DT_VERSION " \x80 LiteVNA 64 port " DT_LV_VERSION;
 #elif defined(DT_V2)
     M.version = DT_VERSION " \x80 V2_2 / SAA-2N port";
 #else

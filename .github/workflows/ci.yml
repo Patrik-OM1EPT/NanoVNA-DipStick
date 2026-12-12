@@ -1,6 +1,6 @@
 # Every push and pull request: build the H4 firmware (the linker stops the
 # build if flash or fixed RAM go over their limits), build DipStick Lite for
-# the 2.8" NanoVNA-H, and run both PC simulators.
+# the 2.8" NanoVNA-H and the LiteVNA 64 port, and run the PC simulators.
 name: Build and test
 
 on:
@@ -66,6 +66,23 @@ jobs:
           ./dt_sim_fv2 | tee sim_fv2.log
           grep -q "ALL PASSED" sim_fv2.log
 
+      - name: Run the simulator tests for the LiteVNA 64 port (DT_LITEVNA)
+        working-directory: tools/sim
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          gcc -O1 -g -w -fsanitize=address,undefined -fno-sanitize=object-size -fno-sanitize-recover=undefined -DDT_V2 -DDT_LITEVNA -I../.. -I../../vna_modules -o dt_sim_lv dt_sim.c \
+              ../../vna_modules/dt_screens.c ../../vna_modules/dt_gfx.c ../../vna_modules/dt_fonts.c -lm
+          mkdir -p out
+          ./dt_sim_lv | tee sim_lv.log
+          grep -q "ALL PASSED" sim_lv.log
+
+      - name: Build the LiteVNA 64 port and test its jog gestures
+        run: |
+          make -C LITEVNA_64 test
+          make -C LITEVNA_64
+          echo "- LiteVNA 64 port: $(stat -c %s LITEVNA_64/build/LiteVNA64_DipStick-*.bin) bytes" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run the DipStick Lite simulator tests
         working-directory: tools/sim
         env:
@@ -105,6 +122,7 @@ jobs:
           path: |
             H4.bin
             build/H.bin
+            LITEVNA_64/build/*.bin
             tools/sim/out/
             tools/sim/out_lite/
           retention-days: 14

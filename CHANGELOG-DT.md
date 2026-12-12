@@ -1,5 +1,27 @@
 # Dude Tested firmware changelog
 
+## DipStick for the LiteVNA 64, V0.1 (experimental, not yet run on a unit)
+- A first build for Zeenko's LiteVNA 64: `LiteVNA64_DipStick-V0.1.bin`, from
+  the new `LITEVNA_64/` folder (`make -C LITEVNA_64`). It installs through
+  Zeenko's own bootloader, which it never writes, so the stock firmware can
+  always go back on.
+- Built on [AetherVNA](https://github.com/aethersdr/AetherVNA), the AetherSDR
+  project's open firmware for the LiteVNA 64 (GPL v3 or later). Its probe
+  firmware mapped the board, and its synthesizer, receiver and board code is
+  used here; DipStick's screens, calibration and storage sit on top, as on the
+  NanoVNA-F V2. AetherVNA was pointed out by FortWorthMadScientist (issue #25).
+- The jog's push can't be read by the firmware, so on this unit a click left or
+  right moves, **holding right opens** and **holding left goes back**. Touch
+  works everywhere, and Settings → Touch calibration redoes the touch mapping.
+- Reflection (port 1) only, 50 kHz to 3 GHz for now, with the same four
+  calibration ranges as the V2_2 build (HF, VHF/UHF, LoRa/33cm, 1 to 3 GHz).
+  No USB, brightness or microSD yet.
+- A watchdog restarts a hung unit, and two hangs in a row hand over to
+  Zeenko's update mode, so a bad build can always be replaced.
+- Checked so far: it builds, the simulator runs the screens as this build draws
+  them, and a PC test checks the jog gestures. Nobody has run it on a LiteVNA
+  yet.
+
 ## DT-1.14 (4" NanoVNA-H4, experimental)
 - **The main menu is shorter.** It had grown to 11 entries. It now has 8:
   Antenna Check, Multi-band Scan, Tune Mode, Cable Check, Saved Results,

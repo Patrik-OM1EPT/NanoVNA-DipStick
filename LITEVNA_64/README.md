@@ -1,0 +1,159 @@
+# DipStick for the LiteVNA 64 (experimental)
+
+DipStick as its own firmware for Zeenko's **LiteVNA 64** (4" touch screen,
+50 kHz to 6.3 GHz). The screens and the analyzer are the same source files the
+NanoVNA-H4 build uses (`vna_modules/dt_*.c`), at the H4's size: the LiteVNA's
+480 x 320 panel, turned upright.
+
+The LiteVNA ships with closed firmware. This port stands on
+[AetherVNA](https://github.com/aethersdr/AetherVNA), an open, clean-room
+firmware for the LiteVNA 64 by the AetherSDR project (GPL v3 or later). Its
+probe firmware worked out the board: the pins, the synthesizers, the receiver
+and how to sample it. The signal and receiver code (`rf.c`) and most of the
+board code (`hw.c`) come from AetherVNA. DipStick adds its screens,
+calibration, storage and controls on top, the way the NanoVNA-F V2 port does.
+
+**Status: experimental, not yet run on a LiteVNA.** It builds, its screens
+and controls pass the simulator, and the measurement code is AetherVNA's,
+which works on AetherVNA's own unit (hardware revision 2: AT32F403A, MS5351M,
+two MAX2871). DipStick on a real unit has not been tried yet. The first build
+is **V0.1**.
+
+Working, by design: Antenna Check, Multi-band Scan, Tune Mode, Cable Check,
+Coax Test, the charts, the open / short / load calibration wizard, saved
+results, settings, firmware update mode.
+
+Not yet: USB (the unit does not show up on a computer while DipStick runs),
+brightness control (the backlight is full on), PORT 2 (S21), the microSD slot,
+and frequencies above 3 GHz (see *Range* below).
+
+## Installing, and going back
+
+DipStick goes in through Zeenko's own bootloader, the same way as a stock
+LiteVNA firmware update. The bootloader is never written, so the stock
+firmware can always go back on.
+
+**Before you start:** download Zeenko's latest firmware file for the LiteVNA
+64 and keep it somewhere safe. That file is your way back.
+
+1. Put the LiteVNA in update mode: switch it on **holding the jog in**.
+2. Load `LiteVNA64_DipStick-Vx.y.bin` with the program you use for Zeenko's
+   firmware updates, exactly as you would load their file.
+3. Switch the unit off and on. DipStick starts.
+
+**To go back to the stock firmware**, do the same with Zeenko's file. From
+DipStick, Settings → Firmware update (press twice) also puts the unit in
+update mode.
+
+If a computer ever shows a device called **AT32 Bootloader DFU**, that is the
+processor's own loader, not Zeenko's. Do not flash through it: switch the unit
+fully off (USB unplugged) and on again. AetherVNA found it can start when the
+jog is held during a reset, so DipStick waits for the jog to be let go before
+it restarts into update mode.
+
+DipStick keeps its settings and calibrations in the second half of the flash
+(from `0x08080000`). It never writes the bootloader or the first half, where
+the firmware itself lives.
+
+**If DipStick hangs**, the watchdog restarts it after about 2 seconds. If it
+hangs twice in a row, it hands over to Zeenko's update mode on its own, so a
+bad build can always be replaced without opening the case.
+
+## Using it
+
+The LiteVNA's jog can be pushed in, but the push is not wired to anything the
+firmware can read. So:
+
+| Jog | Does |
+|---|---|
+| Click left or right | Move (one step a click) |
+| Hold right (half a second) | Open: what the H4's push does, e.g. next MODE in Antenna Check |
+| Hold left (half a second) | Back: what holding the H4's push does |
+
+Holding does not repeat a move, as it does on the H4. Touch works everywhere:
+tap rows and the keys along the bottom. Settings → Jog direction swaps left and
+right, Settings → Screen turns the picture over.
+
+Touch works from the first start with the mapping AetherVNA measured on its
+unit. If taps land in the wrong place, use Settings → Touch calibration (three
+crosses).
+
+Nothing is calibrated out of the box: start with **Calibrate**. Calibration
+takes a little longer than on the H4. Each point is measured at least twice, and below
+100 MHz the signal source needs 6 ms to settle at each frequency.
+
+### Range
+
+The unit sweeps to 6.3 GHz, but this build stops at 3 GHz. DipStick's bands go
+up to 23cm, its calibration ranges to 3 GHz, and its frequencies are 32-bit
+numbers throughout. Going higher is possible later.
+
+## For the first person to try it
+
+Please open an issue with what you saw. Most useful:
+
+- Does the start screen read **DipStick** the right way round? Upside down
+  is fixed by Settings → Screen. A **mirrored** picture is a bug: please say so.
+- Do taps land where you touch?
+- Clicking the jog right: does the highlight move **down** the list? If not,
+  Settings → Jog direction fixes it, but please report it.
+- After calibrating HF ALL, what does Antenna Check show with the **50 ohm
+  load** fitted (SWR, R and X)? And with an antenna you know, against the stock
+  firmware or another analyzer?
+- Do the start screen or the menus show any red warnings?
+
+## Building
+
+Needs only `arm-none-eabi-gcc` (with newlib-nano):
+
+    make -C LITEVNA_64          # build/LiteVNA64_DipStick-<version>.bin
+    make -C LITEVNA_64 test     # the jog gestures, on this PC
+
+The simulator runs the shared screens as this build draws them:
+
+    cd tools/sim
+    gcc -O1 -w -DDT_V2 -DDT_LITEVNA -I../.. -I../../vna_modules -o dt_sim_lv dt_sim.c \
+        ../../vna_modules/dt_screens.c ../../vna_modules/dt_gfx.c ../../vna_modules/dt_fonts.c -lm
+    mkdir -p out && ./dt_sim_lv
+
+| File | What it is |
+|---|---|
+| `dipstick.c` | The firmware under the screens: sweeps, one-port calibration, storage, jog, touch. It supplies the NanoVNA-D names `dt_ui.c` and `dt_analyzer.c` are written against (after `NANOVNA_F_V2/dipstick.c`) |
+| `hw.c` | Board support: start-up, clock, watchdog, pins, screen, touch, battery, flash (mostly from AetherVNA) |
+| `rf.c` | Signal source and receiver: MS5351M and MAX2871 tuning, coherent sampling (from AetherVNA) |
+| `jog.h` | What clicks and holds of the jog mean; `jog_test.c` checks it |
+
+No interrupts and no RTOS: one loop sweeps, reads the jog and touch, and draws.
+
+## Hardware notes
+
+All from AetherVNA's notes (its `NOTES.md` has the measurements behind them),
+for its LiteVNA 64, hardware revision 2.
+
+| Part | What it is |
+|---|---|
+| Processor | Artery AT32F403ACGT7 (Cortex-M4F, 1 MB flash in two banks, 96 KB RAM), run at 48 MHz from the 24 MHz TCXO so sampling is locked to the synthesizers |
+| Screen | 480 x 320, SPI (ST7796S / ILI9488 type), write only |
+| Touch | HR2046 (TSC2046 type), on the screen's SPI; also reads the battery |
+| Source below 100 MHz | MS5351M (I2C, 0x60): stimulus on CLK2, LO 12 kHz above on CLK0 |
+| Source from 100 MHz | Two MAX2871: stimulus and LO, 12 kHz apart |
+| Receiver | One mixer, switched between the reference path and the ports; 12 kHz IF sampled by the processor's ADC at 24 MHz / 41 |
+| Flash | Zeenko's bootloader `0x08000000`-`0x08003FFF`, firmware from `0x08004000` |
+
+| Signal | Pin |
+|---|---|
+| Receiver IF (ADC channel 0) | PA0 |
+| MAX2871 clock / data, LE stimulus / LO | PA2 / PA3, PA1 / PA4 |
+| Backlight (high = on) | PA5 |
+| Stimulus to reference path / port 1 | PA6 high / low |
+| Receiver: port 1 or reference / port 2 | PA7 low / high |
+| Source: MS5351M / MAX2871 | PA8 low / high |
+| Screen select, data/command | PA15, PB6 |
+| SPI1 clock / MISO / MOSI (remapped) | PB3 / PB4 / PB5 |
+| Touch select, pen down | PB7, PB8 |
+| microSD select (not used, held high) | PB9 |
+| MS5351M I2C clock / data | PB10 / PB11 |
+| Jog left (ADC channel 9, pulled to 0 V) / right (low) | PB1 / PB13 |
+| IF gain | PB14, PB15 |
+
+GPL v3 or later, same as NanoVNA-D and AetherVNA.

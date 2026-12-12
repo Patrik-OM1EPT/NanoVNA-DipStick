@@ -8,7 +8,7 @@ notes and the README.
 
 Use the **Bug report** form under Issues. The most useful details:
 
-- which NanoVNA it is: the 4" H4, the 2.8" H (DipStick Lite) or the F V2
+- which NanoVNA it is: the 4" H4, the 2.8" H (DipStick Lite), the F V2 or the LiteVNA 64
 - the DipStick version (the About screen)
 - the hardware version from the back label (for example 4.3_MS, 4.4_ZK)
 - on an F V2: the screen ID, the six digits after `LCD:` on the update screen
@@ -27,7 +27,8 @@ report.
 1. Fork the repository and make a branch.
 2. Build (needs `arm-none-eabi-gcc`, tested with 13.2): `make TARGET=F303` for
    the H4, `make TARGET=F072` for DipStick Lite on the 2.8" H, or
-   `make -C NANOVNA_F_V2` for the F V2 (add `REVC=1` for Rev.C boards).
+   `make -C NANOVNA_F_V2` for the F V2 (add `REVC=1` for Rev.C boards), or
+   `make -C LITEVNA_64` for the LiteVNA 64.
 3. Test on a PC with the simulator. It runs the real DipStick code against a
    simulated antenna, calibration parts, jog, touch and screen:
    ```
@@ -59,8 +60,8 @@ mixed one has to wait until every part of it can be checked.
   usually has to free the space it uses.
 - **Keep the screens simple.** DipStick answers "is my antenna (or cable)
   good, and what do I change?" Features that help with that fit best.
-- **One feature, every model that can hold it.** The H4, the F V2 and the
-  F V3 share their screens (`vna_modules/dt_ui.c` and `dt_screens.c`), so a
+- **One feature, every model that can hold it.** The H4, the F V2, the
+  F V3 and the LiteVNA 64 share their screens (`vna_modules/dt_ui.c` and `dt_screens.c`), so a
   feature written for the H4 should also work on the F V2: build both and run
   both simulators. DipStick Lite has its own screens and very little room, so
   a feature goes there only if it fits. Fixes go to every model they apply

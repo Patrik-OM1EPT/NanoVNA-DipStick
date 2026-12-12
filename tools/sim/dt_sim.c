@@ -410,6 +410,69 @@ static int dt_sim_v2(void) {
 }
 #endif
 
+#ifdef DT_LITEVNA
+//------------------------------------------------------------------------------
+// LiteVNA 64 port: build with -DDT_V2 -DDT_LITEVNA. Checks what differs from the
+// V2_2 build, and draws the screens at the H4's size (the LiteVNA's 480 x 320 panel).
+//------------------------------------------------------------------------------
+static void lv_snap(const char *name) { dt_build_model(); dt_render(); expect(name, !dt_gfx_overflow()); shot(name); }
+static int dt_sim_lv(void) {
+  printf("LV. LiteVNA 64 build\n");
+  dt_ui_start(); loop_once();
+  expect("no starter calibrations: every slot empty", !slot_used[0] && !slot_used[1] && !slot_used[2] && !slot_used[3] && !slot_used[4]);
+  expect_view(V_MENU, M_CAL);
+  dt_build_model(); expect("Calibrate says START HERE", !strcmp(M.items[M_CAL].value, "START HERE"));
+  lv_snap("lv_menu_first_run");
+
+  printf("Calibrate\n");
+  dt_go(V_CAL_SETUP, 0); dt_build_model();
+  expect("four ranges, the fourth 1 to 3 GHz", M.n_items == 4 && !strcmp(M.items[3].label, "1 to 3 GHz"));
+  dt_select(); expect_view(V_CAL_STEP, -1);
+  lv_snap("lv_cal_open");
+  attached = PART_OPEN; push();
+  attached = PART_OPEN; push(); expect("OPEN again on the SHORT step is caught", U.cal_warn == 1);
+  attached = PART_SHORT; push(); attached = PART_LOAD; push(); expect_view(V_CAL_DONE, -1);
+  expect("HF saved to slot 0", slot_used[0] && slots[0]._cal_frequency0 == 1500000);
+
+  printf("Antenna Check\n");
+  attached = PART_ANTENNA; res[0] = (typeof(res[0])){14.05e6, 60, 12}; n_res = 1;
+  dt_select_band(5); dt_band = 5; dt_go(V_CHECK, 0); loop_once(); loop_once(); dt_build_model();
+  expect("20m: dip near 14.050 MHz, SWR 1.20", fabs((double)M.f_dip - 14.05e6) < 5e3 && fabs(M.swr - 1.20f) < 0.02f);
+  lv_snap("lv_check_20m");
+
+  printf("Settings and About\n");
+  dt_go(V_SETTINGS, 0); dt_build_model();
+  { int other = 0, screen = 0, dfu = 0;
+    for (int i = 0; i < M.n_items; i++) {
+      if (strstr(M.items[i].label, "SD") || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip")) other++;
+      if (!strcmp(M.items[i].label, "Screen")) screen++;
+      if (!strcmp(M.items[i].label, "Firmware update")) dfu++;
+    }
+    expect("eight settings, with Screen and Firmware update, none for H4-only hardware", M.n_items == 8 && other == 0 && screen == 1 && dfu == 1); }
+  expect("the default way up is Normal", !(DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && !strcmp(M.items[S_SCREEN].value, "Normal"));
+  expect("...drawn with the H4's portrait rotation", rotation == DT_ROT_PORTRAIT);
+  lv_snap("lv_settings");
+  row(S_SCREEN, list_row_h()); dt_build_model();
+  expect("Screen flips it", (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && !strcmp(M.items[S_SCREEN].value, "Flipped") && rotation == DT_ROT_PORTRAIT_ALT);
+  U.sel = S_SCREEN; dt_select();                  // back (a tap would land mirrored on the flipped screen)
+  expect("...and back", !(DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && rotation == DT_ROT_PORTRAIT);
+  dt_go(V_ABOUT, 0); dt_build_model();
+  expect("About names the LiteVNA 64 port and its version", strstr(M.version, "LiteVNA 64 port") && strstr(M.version, DT_LV_VERSION));
+  lv_snap("lv_about");
+  help_pages();
+  dt_select_band(5); dt_band = 5; dt_go(V_CHECK, 0); loop_once(); dt_tune_open(); loop_once(); key(3);
+  strcpy(U.kp, "9000"); key(2); dt_build_model();
+  expect("too high a frequency: the message does not name the H4", U.view == V_KEYPAD && U.kp_err && !strstr(U.kp_err, "H4"));
+  key(0);
+  dt_go(V_MENU, 0); U.help_from = V_MENU; U.view = V_HELP; dt_build_model();
+  expect("main menu help says how the jog works, and no starter calibrations",
+         M.note && strstr(M.note, "Hold it right to open") && strstr(M.note, "hold it left to go back") && !strstr(M.note, "STARTER"));
+
+  printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
+  return fails != 0;
+}
+#endif
+
 #ifdef DT_FV2
 //------------------------------------------------------------------------------
 // NanoVNA-F V2 port: build with -DDT_V2 -DDT_FV2 -DDT_SCALE2=3 and
@@ -624,7 +687,9 @@ static int dt_sim_fv2(void) {
 #endif
 
 int main(int argc, char **argv) {
-#if defined(DT_FV2)
+#if defined(DT_LITEVNA)
+  return dt_sim_lv();
+#elif defined(DT_FV2)
   return dt_sim_fv2();
 #elif defined(DT_V2)
   return dt_sim_v2();

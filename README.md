@@ -109,6 +109,21 @@ NanoVNA firmware, and that source [was published](https://github.com/flyoob/Nano
 Anyway, now it has open firmware: this port, along with everything we learned
 about the board.
 
+## Other hardware: LiteVNA 64 (experimental)
+
+Have a Zeenko **LiteVNA 64** (4" screen, up to 6.3 GHz)? A port is in
+[`LITEVNA_64/`](LITEVNA_64/): DipStick as its own firmware for that unit,
+installed through Zeenko's own bootloader, which it never writes, so the stock
+firmware can always go back on. It stands on
+[AetherVNA](https://github.com/aethersdr/AetherVNA), the AetherSDR project's
+open firmware for the LiteVNA 64, which worked out the board and wrote the
+signal and receiver code this port uses.
+
+The first build, **V0.1**, has not yet run on a LiteVNA. The jog's push can't
+be read by the firmware, so on this unit you **hold the jog right** to open
+and **hold it left** to go back. It measures to 3 GHz for now, reflection
+(port 1) only. Read [its README](LITEVNA_64/README.md) before trying it.
+
 ## Other hardware: NanoVNA V2_2 (unofficial port)
 
 Have a **NanoVNA V2_2** (for example the Zeenko SAA-2N, 4" screen, up to 3 GHz)?
@@ -372,6 +387,7 @@ targets.
 | `vna_modules/dt_starter.c` | Built-in starter calibrations (generated data) |
 | `vna_modules/dt_fonts.c` | Generated font bitmaps (see `tools/dtfont.py`, `vna_modules/FONTS-LICENSE.md`) |
 | `vna_modules/dtl_ui.c` | DipStick Lite (NanoVNA-H): every screen, drawn with the stock LCD text and fill functions |
+| `LITEVNA_64/` | The LiteVNA 64 port: board, signal and receiver code from AetherVNA, under the same screens |
 | `tools/sim/dt_sim.c` | PC simulator: runs the real UI and analyzer code against a simulated antenna, cal parts, jog, touch and LCD |
 
 ### Testing on a PC

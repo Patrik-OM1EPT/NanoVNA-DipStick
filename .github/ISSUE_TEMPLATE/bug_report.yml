@@ -29,6 +29,7 @@ body:
         - NanoVNA-F V2, Rev.C board
         - NanoVNA-F V3 (experimental build)
         - NanoVNA-F V2, don't know which board
+        - LiteVNA 64 (experimental build)
         - Another model
     validations:
       required: true
