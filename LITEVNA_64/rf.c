@@ -1,19 +1,20 @@
 /*
- * DipStick for the LiteVNA 64: signal source and receiver (reflection only).
+ * DipStick for the LiteVNA 64: signal source and receiver (port 1, and port 2 when asked).
  *
  * From AetherVNA's fw/vna.c (github.com/aethersdr/AetherVNA), Copyright (C) 2026 the
  * AetherSDR project, GPL v3 or later, written there from Silicon Labs AN619 (the MS5351M
  * follows the Si5351's registers), the MAX2871 datasheet, the AT32F403A reference manual
  * and the board map its probe firmware measured. Its tuning, settling times, IF gains and
- * capture are kept as they are; what changed for DipStick: only the reference and port 1
- * are captured (no port 2), and the averaging, sweep and calibration are DipStick's own.
+ * capture are kept as they are; what changed for DipStick: port 2 is captured only when a
+ * screen needs it (a third of the time saved otherwise), and the averaging, sweep and
+ * calibration are DipStick's own.
  *
  * How it measures: below 100 MHz the MS5351M makes the stimulus (CLK2) and the LO (CLK0),
  * from 100 MHz two MAX2871s do. The LO is exactly 12 kHz above the stimulus in units of the
  * shared 24 MHz TCXO, and the processor is clocked from the same TCXO, so the IF is exactly
  * 41 cycles in every 2000 ADC samples (24 MHz / 41) and needs no frequency estimate. One
- * capture switches the stimulus to the reference path, then to port 1, taking a
- * Hann-windowed DFT of each segment; the reflection is their ratio.
+ * capture switches the stimulus to the reference path, then to port 1 (then port 2), taking a
+ * Hann-windowed DFT of each segment; reflection and transmission are ratios to the reference.
  *
  * GPL v3 or later, like DipStick.
  */
@@ -193,18 +194,26 @@ void rf_set_freq(uint64_t hz) {
 void rf_off(void) { ms_outputs_off(); mx_off(); band = -1; }
 
 //------------------------------------------------------------------------------
-// Capture: reference (PA6 high, PA7 low), then port 1 (PA6 low, PA7 low). The pins switch
-// between conversions at fixed sample indices, and the windowed DFT runs inside the loop in
-// the time each conversion takes. Returns the conversions lost (0 normally), or -1.
+// Capture: reference (PA6 high, PA7 low), port 1 (PA6 low, PA7 low), and with nseg 3 port 2
+// (PA6 low, PA7 high: the stimulus still leaves by port 1). The pins switch between
+// conversions at fixed sample indices, as two stores of masks worked out beforehand, and the
+// windowed DFT runs inside the loop in the time each conversion takes. Returns the
+// conversions lost (0 normally), or -1.
 //------------------------------------------------------------------------------
 #define CTRL2_CONT  (1u << 1)
 #define CTRL2_START (1u << 22)
-static int capture2(cf_t out[2], int *clip) {
-  const int seg = SEG_N + SETTLE_N, total = 2 * seg;
+static int capture(int nseg, cf_t out[3], int *clip) {
+  static const uint8_t st[3][2] = {{1, 0}, {0, 0}, {0, 1}};   /* PA6, PA7 per segment */
+  const int seg = SEG_N + SETTLE_N, total = nseg * seg;
   const uint32_t pa6 = 1u << (P_STIM_PORT & 15), pa7 = 1u << (P_RX_SEL & 15);
+  uint32_t set_m[3], clr_m[3];
+  for (int q = 0; q < 3; q++) {
+    set_m[q] = (st[q][0] ? pa6 : 0) | (st[q][1] ? pa7 : 0);
+    clr_m[q] = (st[q][0] ? 0 : pa6) | (st[q][1] ? 0 : pa7);
+  }
   volatile uint32_t *gset = &GPIO_SCR(0), *gclr = &GPIO_CLR(0);
-  float sre[2], sim[2];
-  *gset = pa6; *gclr = pa7;                         /* the reference first */
+  float sre[3], sim[3];
+  *gset = set_m[0]; *gclr = clr_m[0];               /* the reference first */
   ADC1_OSQ3 = 0;
   ADC1_CTRL2 |= CTRL2_CONT; ADC1_CTRL2 |= CTRL2_START;
   int c = 0, k = 0, j = 0;
@@ -213,7 +222,7 @@ static int capture2(cf_t out[2], int *clip) {
   for (int i = 0; i < total; i++, j++) {
     if (j == seg) {                                 /* no arithmetic here: scaled after the loop */
       sre[k] = re; sim[k] = im; re = im = 0; j = 0; k++;
-      *gclr = pa6 | pa7;                            /* port 1 */
+      *gset = set_m[k]; *gclr = clr_m[k];
     }
     while (!(ADC1_STS & 2)) {}
     uint16_t v = ADC1_ODT & 0xFFF;
@@ -230,34 +239,40 @@ static int capture2(cf_t out[2], int *clip) {
   }
   uint32_t cycles = DWT_CYCCNT - t0;
   sre[k] = re; sim[k] = im;
-  for (int q = 0; q < 2; q++) { out[q].re = sre[q] * (2.0f / 1000.0f); out[q].im = sim[q] * (2.0f / 1000.0f); }
+  for (int q = 0; q < nseg; q++) { out[q].re = sre[q] * (2.0f / 1000.0f); out[q].im = sim[q] * (2.0f / 1000.0f); }
   ADC1_CTRL2 &= ~CTRL2_CONT;
   while (ADC1_CTRL2 & CTRL2_START) {}
   (void)ADC1_ODT;
-  *gset = pa6;                                      /* back to the reference path between captures */
+  *gset = pa6; *gclr = pa7;                         /* back to the reference path between captures */
   *clip = c;
   /* A conversion overwritten before it was read moves every later sample one ADC period */
   uint32_t want = (uint32_t)(total - 1) * ADC_PERIOD;
   return cycles < want ? 0 : (int)((cycles - want) / ADC_PERIOD);
 }
 
-int rf_measure_s11(cf_t *g, int mult) {
-  int n = avg_for(cur_hz) * (mult < 1 ? 1 : mult), ok = 1;
-  float sr = 0, si = 0;
+int rf_measure(cf_t *s11, cf_t *s21, int mult) {
+  int n = avg_for(cur_hz) * (mult < 1 ? 1 : mult), ok = 1, nseg = s21 ? 3 : 2;
+  float sr = 0, si = 0, tr = 0, ti = 0;
   for (int k = 0; k < n; k++) {
-    cf_t z[2]; int clip;
+    cf_t z[3]; int clip;
     if (k) tune(cur_hz);                            /* a fresh synthesizer state for each capture */
-    int miss = capture2(z, &clip);
-    for (int t = 0; miss && t < 3; t++) miss = capture2(z, &clip);
+    int miss = capture(nseg, z, &clip);
+    for (int t = 0; miss && t < 3; t++) miss = capture(nseg, z, &clip);
     float r2 = z[0].re * z[0].re + z[0].im * z[0].im;
     if (r2 < 400.0f) { ok = 0; r2 = r2 > 0 ? r2 : 1; }   /* reference below 20 counts */
     sr += (z[1].re * z[0].re + z[1].im * z[0].im) / r2;
     si += (z[1].im * z[0].re - z[1].re * z[0].im) / r2;
+    if (s21) {
+      tr += (z[2].re * z[0].re + z[2].im * z[0].im) / r2;
+      ti += (z[2].im * z[0].re - z[2].re * z[0].im) / r2;
+    }
     wdt_feed();
   }
-  g->re = sr / n; g->im = si / n;
+  s11->re = sr / n; s11->im = si / n;
+  if (s21) { s21->re = tr / n; s21->im = ti / n; }
   return ok;
 }
+int rf_measure_s11(cf_t *g, int mult) { return rf_measure(g, 0, mult); }
 
 int rf_init(void) {
   int flags = 0;

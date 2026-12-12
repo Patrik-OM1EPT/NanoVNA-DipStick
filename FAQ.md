@@ -128,7 +128,13 @@ and with the 50 ohm load about 1.0.
 Yes, over USB, as with the stock firmware. On the H4, builds before DT-1.10
 froze when a PC program asked for a sweep: update if yours does. On the F V2
 there is no USB connection to PC programs yet. On the LiteVNA 64 it works from
-V0.3, for port 1 (S11) only.
+V0.3, port 1 (S11) only until V0.5, which adds port 2 (S21).
+
+## Can it measure a filter or a cable's loss (port 2)?
+
+On the LiteVNA 64, from V0.5: Advanced → Filter / Loss. Calibrate the range,
+join your two cables with a barrel and press THRU, then put the part in
+between. The other models measure antennas on port 1 only.
 
 ## Can it measure my radio's power, or field strength?
 

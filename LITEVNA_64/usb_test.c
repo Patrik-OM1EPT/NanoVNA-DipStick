@@ -50,7 +50,10 @@ typedef uint64_t freq_t;
 #define SWEEP_POINTS_MAX 201
 #define SAVEAREA_MAX 5
 #define CALSTAT_APPLY 0x100
-#define DT_LV_VERSION "V0.4"
+#define CALSTAT_ET 0x080
+#define ETERM_ES 1
+#define ETERM_ET 3
+#define DT_LV_VERSION "V0.5"
 #define DT_VERSION "DT-1.14"
 #include "rf.h"
 typedef struct {
@@ -78,14 +81,21 @@ static int dt_find_cal_slot(freq_t lo, freq_t hi) {     /* as dt_analyzer.c */
   }
   return best;
 }
-/* Stand-ins: the "error term" is just an offset each calibration carries in _cal_data[0][0] */
-static void cal_interpolate_from(const properties_t *p, freq_t f, float c[3][2]) {
-  (void)f; memset(c, 0, sizeof(float) * 6); c[0][0] = p->_cal_data[0][0][0];
+/* Stand-ins: the "error terms" are offsets each calibration carries, S11's in _cal_data[0][0]
+   and S21's in _cal_data[3][0] (the real correction is checked by cal_test.c) */
+static void cal_interpolate_from(const properties_t *p, freq_t f, float c[4][2]) {
+  (void)f; memset(c, 0, sizeof(float) * 8); c[0][0] = p->_cal_data[0][0][0]; c[3][0] = p->_cal_data[3][0][0];
 }
-static void apply_error_term(float d[2], float c[3][2]) { d[0] -= c[0][0]; }
-static freq_t rf_f; static int rf_count;
+static void apply_error_term(float d[2], float c[][2]) { d[0] -= c[0][0]; }
+static void apply_s21(float s21[2], const float s11a[2], const float es[2], const float et[2]) { (void)s11a; (void)es; s21[0] -= et[0]; }
+/* raw readings: S11 f/4e9 - j f/8e9, S21 f/2e9 + j0.5 */
+static freq_t rf_f; static int rf_count, rf_count21;
 void rf_set_freq(uint64_t hz) { rf_f = hz; }
-int rf_measure_s11(cf_t *g, int mult) { (void)mult; g->re = rf_f / 4e9f; g->im = -(rf_f / 8e9f); rf_count++; return 1; }
+int rf_measure(cf_t *g, cf_t *t, int mult) {
+  (void)mult; g->re = rf_f / 4e9f; g->im = -(rf_f / 8e9f); rf_count++;
+  if (t) { t->re = rf_f / 2e9f; t->im = 0.5f; rf_count21++; }
+  return 1;
+}
 static void ui_enter_dfu(void) { dfu_asked = 1; }
 
 #include "shell.c"
@@ -216,8 +226,8 @@ int main(void) {
   frequency0 = 13825000; frequency1 = 14525000; sweep_points = 101;
   current_props._cal_status = CALSTAT_APPLY; cal_frequency0 = 1000000; cal_frequency1 = 30000000;
   current_props._cal_data[0][0][0] = 0.1f;
-  slots[2]._cal_status = CALSTAT_APPLY; slots[2]._cal_frequency0 = 50000000; slots[2]._cal_frequency1 = 300000000;
-  slots[2]._cal_sweep_points = 101; slots[2]._cal_data[0][0][0] = 0.2f; slot_ok[2] = true;
+  slots[2]._cal_status = CALSTAT_APPLY | CALSTAT_ET; slots[2]._cal_frequency0 = 50000000; slots[2]._cal_frequency1 = 300000000;
+  slots[2]._cal_sweep_points = 101; slots[2]._cal_data[0][0][0] = 0.2f; slots[2]._cal_data[3][0][0] = 0.05f; slot_ok[2] = true;
   slots[3]._cal_status = CALSTAT_APPLY; slots[3]._cal_frequency0 = 50000; slots[3]._cal_frequency1 = 900000000;
   slots[3]._cal_data[0][0][0] = 0.3f; slot_ok[3] = true;
 
@@ -239,9 +249,10 @@ int main(void) {
         "help lists scan, and nothing NanoVNA-Saver would then call that is not there");
 
   printf("Sweeps, the way NanoVNA-Saver fetches them:\n");
-  int before = rf_count;
+  int before = rf_count, before21 = rf_count21;
   r = exec("scan 1000000 30000000 101");
-  CHECK(body(r, L, 4) == 0 && rf_count - before == 101 && ends_with_prompt(r), "scan measures 101 points and prints nothing");
+  CHECK(body(r, L, 4) == 0 && rf_count - before == 101 && rf_count21 - before21 == 101 && ends_with_prompt(r),
+        "scan measures 101 points on both ports and prints nothing");
   r = exec("frequencies");
   { int n = body(r, L, 500); bool ok = n == 101;
     for (int i = 0; ok && i < n; i++) ok = (uint32_t)strtoul(L[i], 0, 10) == 1000000u + (uint32_t)((uint64_t)29000000u * i / 100);
@@ -253,19 +264,29 @@ int main(void) {
       ok = sscanf(L[i], "%f %f", &a, &b) == 2 && fabsf(a - (f / 4e9f - 0.1f)) < 2e-6f && fabsf(b + f / 8e9f) < 2e-6f; }
     CHECK(ok, "data 0 after scan: the scan's 101 points, corrected with the calibration in use (offset 0.1)"); }
   r = exec("data 1");
-  { int n = body(r, L, 500); bool ok = n == 101; for (int i = 0; ok && i < n; i++) ok = !strcmp(L[i], "0.000000 0.000000");
-    CHECK(ok, "data 1 (S21): 101 zeros"); }
+  { int n = body(r, L, 500); bool ok = n == 101 && rf_count == before;
+    for (int i = 0; ok && i < n; i++) { float a, b; freq_t f = 1000000u + (uint32_t)((uint64_t)29000000u * i / 100);
+      ok = sscanf(L[i], "%f %f", &a, &b) == 2 && fabsf(a - f / 2e9f) < 2e-6f && fabsf(b - 0.5f) < 2e-6f; }
+    CHECK(ok, "data 1 after scan: the same scan's S21, raw (the calibration in use has no THRU)"); }
   before = rf_count;
   r = exec("data 0");
   CHECK(body(r, L, 500) == 101 && rf_count - before == 101, "data 0 again measures afresh");
+  r = exec("data 1");
+  CHECK(body(r, L, 500) == 101 && rf_count - before == 101, "...and data 1 right after reads what that measured");
+  r = exec("data 1");
+  CHECK(body(r, L, 500) == 101 && rf_count - before == 202, "...but a second data 1 measures again");
 
   r = exec("scan 100000000 200000000 101 0b110");
   { int n = body(r, L, 500); bool ok = n == 101;
     for (int i = 0; ok && i < n; i++) { float a, b, c, d; freq_t f = 100000000u + (uint32_t)((uint64_t)100000000u * i / 100);
-      ok = sscanf(L[i], "%f %f %f %f", &a, &b, &c, &d) == 4 && fabsf(a - (f / 4e9f - 0.2f)) < 2e-6f && c == 0 && d == 0; }
-    CHECK(ok, "scan with mask 0b110: S11 and S21 on each line, from saved slot 3 (the closest that covers 100-200 MHz)"); }
+      ok = sscanf(L[i], "%f %f %f %f", &a, &b, &c, &d) == 4 && fabsf(a - (f / 4e9f - 0.2f)) < 2e-6f &&
+           fabsf(c - (f / 2e9f - 0.05f)) < 2e-6f && fabsf(d - 0.5f) < 2e-6f; }
+    CHECK(ok, "scan with mask 0b110: S11 and S21 on each line, corrected with saved slot 3 (the closest that covers 100-200 MHz) and its THRU"); }
   r = exec("cal");
-  CHECK(strstr(r, "saved slot 3") != NULL, "cal says so");
+  CHECK(strstr(r, "saved slot 3") != NULL && strstr(r, "with a THRU") != NULL, "cal says so, with a THRU");
+  before21 = rf_count21;
+  r = exec("scan 100000000 200000000 101 3");
+  CHECK(body(r, L, 500) == 101 && rf_count21 == before21, "a scan that prints no S21 doesn't measure port 2 (a third faster)");
   r = exec("scan 5650000000 6300000000 11 3");
   { int n = body(r, L, 500); unsigned long long f = 0; float a, b; bool ok = n == 11 && sscanf(L[10], "%llu %f %f", &f, &a, &b) == 3 && f == 6300000000ull && fabsf(a - 1.575f) < 1e-5f;
     CHECK(ok, "5.65-6.3 GHz (past 32 bits): frequencies whole, nothing covers it, so S11 comes uncorrected"); }

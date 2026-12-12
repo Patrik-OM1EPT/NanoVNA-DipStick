@@ -1,5 +1,22 @@
 # Dude Tested firmware changelog
 
+## DipStick for the LiteVNA 64, V0.5 (experimental, not yet run on a unit)
+- **Port 2 (S21)**: a new tool under Advanced, **Filter / Loss** (Slovak: Filter / útlm),
+  measures through a filter, cable or attenuator from PORT 1 to PORT 2: loss (or gain) at
+  the marker, the least loss and where, the −3 dB width and the input SWR, on a chart over
+  a calibration range, with ZOOM around the marker.
+- **THRU**: pressed in that tool with the two cables joined by a barrel. It's saved with
+  the range's calibration; calibrating that range again drops it (it depends on the new
+  one). The correction is AetherVNA's enhanced response: port 2's match as port 1 sees it
+  comes out. No isolation step, so readings far down a stop band are rough.
+- Port 2 is measured only while Filter / Loss is on screen (or a PC asks for S21), so the
+  other screens keep their speed. The capture is AetherVNA's three-segment one.
+- **USB**: `data 1` and the scan mask's S21 now carry real readings, corrected when the
+  calibration used has a THRU; `cal` says whether it has one.
+- `make -C LITEVNA_64 test` also checks the error correction against a full one-path model:
+  S11 and S21 exact for parts matched on their output side, and the leftover otherwise
+  within the mismatch limit.
+
 ## DipStick for the LiteVNA 64, V0.4 (experimental, not yet run on a unit)
 - **To 6.3 GHz**, the unit's whole range (3 GHz before). Frequencies are 64-bit in this
   build only; the H4, F V2, F V3 and Lite builds are unchanged (same sizes, and the H4's

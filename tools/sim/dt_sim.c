@@ -62,6 +62,10 @@ enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 #define CALSTAT_ED 0x01
 #define CALSTAT_ES 0x20
 #define CALSTAT_ER 0x40
+#define CALSTAT_THRU 0x008
+#define CALSTAT_ET 0x080
+#define ETERM_ES 1
+#define ETERM_ET 3
 #define REDRAW_PLOT 0x01
 #define REDRAW_ALL  0x02
 #define UI_NORMAL 0
@@ -207,7 +211,11 @@ static void lcd_bulk(int x, int y, int w, int h) {
 //------------------------------------------------------------------------------
 // Simulated world: an antenna (sum of series-RLC resonances) and the cal parts
 //------------------------------------------------------------------------------
-enum { PART_ANTENNA, PART_OPEN, PART_SHORT, PART_LOAD, PART_NOTHING, PART_CABLE, PART_LC, PART_CHOKE, PART_LOOP };
+enum { PART_ANTENNA, PART_OPEN, PART_SHORT, PART_LOAD, PART_NOTHING, PART_CABLE, PART_LC, PART_CHOKE, PART_LOOP,
+       PART_THRU, PART_ATTEN, PART_FILTER };
+// From PORT 1 to PORT 2 (LiteVNA): a barrel (PART_THRU), a matched 10 dB attenuator, and a
+// series R-L-C between the ports, resonant at flt_fr (a crude one-pole band-pass)
+static double flt_fr = 14.1e6, flt_l = 2e-6, flt_r = 2;
 // PART_LC: R + coil + capacitor in series (lc_c 0: no capacitor, lc_l 0: no coil)
 static double lc_r = 0.5, lc_l = 1.2e-6, lc_c = 0;
 // PART_CHOKE: a common-mode choke, R, L and C in parallel
@@ -236,6 +244,11 @@ static double complex part_gamma(int part, double f) {
       double c2 = 1.0 / (pow(2 * M_PI * lp_fr, 2) * lp_l2), r2 = 2 * M_PI * lp_fr * lp_l2 / lp_q, m = lp_k * sqrt(lp_l * lp_l2);
       double complex z2 = r2 + I * w * lp_l2 + 1.0 / (I * w * c2);
       return z_gamma(0.3 + I * w * lp_l + (w * m) * (w * m) / z2);
+    }
+    case PART_THRU: case PART_ATTEN: return 0;
+    case PART_FILTER: {                            // a series Z between two 50 ohm ports: Z / (Z + 100)
+      double complex z = flt_r + I * w * flt_l + 1.0 / (I * w / (pow(2 * M_PI * flt_fr, 2) * flt_l));
+      return z / (z + 100);
     }
     case PART_OPEN: case PART_NOTHING: return 1;
     case PART_SHORT: return -1;
@@ -293,19 +306,49 @@ static double complex raw_reading(int part, double f) {
   return gain * part_gamma(part, f) * cexp(-I * 2 * M_PI * f * 1.2e-9) + 0.02;
 }
 
+// Transmission through what is attached (0 for anything on PORT 1 alone)
+static double complex part_s21(int part, double f) {
+  switch (part) {
+    case PART_THRU: return 1;
+    case PART_ATTEN: return pow(10, -10 / 20.0);
+    case PART_FILTER: return 1 - part_gamma(PART_FILTER, f);   // 100 / (Z + 100)
+  }
+  return 0;
+}
+static int thru_part = -1;                         // what was on the ports for the THRU (-1: none)
+static long sim_s21_sweeps;                        // sweeps that measured port 2
 static int glitch;
+#ifdef DT_LITEVNA
+static bool dt_want_s21(void);
+#endif
 static void sim_sweep(void) {
+  bool s21 = false;
+#ifdef DT_LITEVNA
+  s21 = dt_want_s21();
+  if (s21) sim_s21_sweeps++;
+#endif
   for (int i = 0; i < sweep_points; i++) {
     double f = getFrequency(i);
     double complex g = (cal_status & CALSTAT_APPLY) ? part_gamma(attached, f) : raw_reading(attached, f);
     if (glitch && sweep_points > 50 && (i == 23 || i == 117)) g = -g;   // one-point spikes, as at a generator mode change
     measured[0][i][0] = creal(g); measured[0][i][1] = cimag(g);
+    // S21: raw is 0.6 with a phase lag; after a THRU, divided by what the THRU read
+    double complex t = 0;
+    if (s21) {
+      t = 0.6 * part_s21(attached, f) * cexp(-I * 2 * M_PI * f * 2.5e-9);
+      if ((cal_status & CALSTAT_APPLY) && (cal_status & CALSTAT_ET) && thru_part >= 0) {
+        double complex ref = 0.6 * part_s21(thru_part, f) * cexp(-I * 2 * M_PI * f * 2.5e-9);
+        t = cabs(ref) > 1e-9 ? t / ref : 1e3;
+      }
+    }
+    measured[1][i][0] = creal(t); measured[1][i][1] = cimag(t);
   }
 }
 static void cal_collect(int type) {
   if (cal_frequency0 != frequency0 || cal_frequency1 != frequency1 || cal_sweep_points != sweep_points) {
     cal_status = 0; cal_frequency0 = frequency0; cal_frequency1 = frequency1; cal_sweep_points = sweep_points;
   }
+  cal_status &= ~(CALSTAT_ET | CALSTAT_THRU);      // as the firmware: a THRU is done again after
   for (int i = 0; i < sweep_points; i++) {
     double complex g = raw_reading(attached, getFrequency(i));
     cal_data[type][i][0] = creal(g); cal_data[type][i][1] = cimag(g);
@@ -313,6 +356,14 @@ static void cal_collect(int type) {
   sim_now += 800;
 }
 static void cal_done(void) { cal_status |= CALSTAT_APPLY; }
+static long sim_thru_count;
+static void cal_collect_thru(void) {
+  if (!(cal_status & CALSTAT_APPLY)) return;
+  frequency0 = cal_frequency0; frequency1 = cal_frequency1; sweep_points = cal_sweep_points;
+  thru_part = attached; sim_thru_count++;
+  cal_status |= CALSTAT_ET | CALSTAT_THRU;
+  sim_now += 1200;
+}
 static void dt_sweep_now(freq_t lo, freq_t hi, uint16_t points) {
   set_sweep_points(points); set_sweep_frequency(ST_START, lo); set_sweep_frequency(ST_STOP, hi); sim_sweep();
 }
@@ -536,6 +587,11 @@ static void lang_screens(int sk) {
     lc_l = 5e-9; lc_c = 0; dt_tool_apply(); loop_once(); lang_snap("tool_lc_too_small", 0);
     lc_l = 1e-6; lc_r = 80; dt_tool_apply(); loop_once(); lang_snap("tool_lc_lossy", sk);
     lc_r = 0.5; TL.f[T_LC] = 144000000; dt_tool_apply(); loop_once(); lang_snap("tool_lc_nocal", 0); TL.f[T_LC] = 7000000;
+    attached = PART_THRU; TL.p_picked = 0; dt_tool_open(T_S21); loop_once(); lang_snap("tool_s21_need_thru", sk);
+    dt_s21_thru(); attached = PART_FILTER; loop_once(); lang_snap("tool_s21_filter", sk);
+    attached = PART_ATTEN; loop_once(); lang_snap("tool_s21_atten", 0);
+    TL.p_busy = 1; lang_snap("tool_s21_busy", sk); TL.p_busy = 0;
+    TL.p_range = 3; dt_tool_apply(); loop_once(); lang_snap("tool_s21_nocal", sk); TL.p_range = 0;
     for (int t = 0; t < T_COUNT; t++) { TL.tool = t; U.help_from = V_TOOL; dt_go(V_HELP, 0); snprintf(n, sizeof n, "help_tool%d", t); lang_snap(n, sk); }
     dt_go(V_MENU, 0);
     attached = a0; }
@@ -618,7 +674,7 @@ static void lv_tools(void) {
   char b[96];
   printf("Tools\n");
   dt_go(V_ADV, 0); dt_build_model();
-  expect("Advanced lists nine entries, the tools last", M.n_items == 9 && !strcmp(M.items[A_MATCH].label, "Matching") && !strcmp(M.items[A_LC].label, "Coil / Capacitor"));
+  expect("Advanced lists ten entries, the tools last", M.n_items == 10 && !strcmp(M.items[A_MATCH].label, "Matching") && !strcmp(M.items[A_S21].label, "Filter / Loss"));
   lv_snap("lv_adv");
 
   // Matching: every network the tool offers brings the antenna to 50 ohm
@@ -712,6 +768,54 @@ static void lv_tools(void) {
   expect("2 pF at 7 MHz is too large to read: it says go higher", M.tl.card_sub && strstr(M.tl.card_sub, "higher"));
   long_push(); expect_view(V_ADV, A_LC);
   attached = PART_ANTENNA; lc_c = 0; lc_l = 1.2e-6;
+
+  // Filter / Loss: port 2, on the HF calibration (slot 0)
+  printf("Filter / Loss (port 2)\n");
+  long n21 = sim_s21_sweeps;
+  attached = PART_THRU;
+  dt_go(V_ADV, A_S21); dt_select(); loop_once(); dt_build_model();
+  expect("opens on HF, the calibrated range, and measures port 2", TL.tool == T_S21 && TL.slot == 0 && frequency0 == 1500000 && sim_s21_sweeps > n21);
+  expect("...no THRU yet: says THRU needed", M.tl.card_text && !strcmp(M.tl.card_text, "THRU needed"));
+  lv_snap("lv_s21_need_thru");
+  key(2); loop_once(); dt_build_model();
+  expect("THRU: measured once, kept with the HF calibration in slot 0", sim_thru_count == 1 && (cal_status & CALSTAT_ET) && (slots[0]._cal_status & CALSTAT_ET));
+  snprintf(b, sizeof b, "...the barrel then reads %s dB", M.tl.card_value ? M.tl.card_value : "-");
+  expect(b, M.tl.card_value && !strcmp(M.tl.card_value, "0.0"));
+  attached = PART_ATTEN; loop_once(); dt_build_model();
+  snprintf(b, sizeof b, "10 dB attenuator: %s %s %s", M.tl.card_label, M.tl.card_value ? M.tl.card_value : "-", M.tl.card_unit ? M.tl.card_unit : "");
+  expect(b, M.tl.card_value && !strcmp(M.tl.card_value, "10.0") && !strcmp(M.tl.card_label, "LOSS AT THE MARKER"));
+  lv_snap("lv_s21_atten");
+  attached = PART_FILTER; TL.mk_set = 0; loop_once(); dt_build_model();
+  { int bi = 0; for (int i = 1; i < sweep_points; i++) if (dt_s21_db(measured[1][i]) > dt_s21_db(measured[1][bi])) bi = i;
+    // series R L C between 50 ohm ports: -3 dB width (R + 100) / (2 pi L)
+    snprintf(b, sizeof b, "filter at 14.1 MHz: least loss at %.2f MHz, %.2f dB; rows %s / %s",
+             getFrequency(bi) / 1e6, dt_s21_db(measured[1][bi]), M.tl.rows[2].value, M.tl.rows[3].value);
+    expect(b, fabs(getFrequency(bi) - 14.1e6) < 0.3e6 && fabs(dt_s21_db(measured[1][bi]) + 0.17f) < 0.05f && strstr(M.tl.rows[3].value, "MHz"));
+    double w = 102.0 / (2 * M_PI * flt_l) / 1e6; char want[16]; snprintf(want, sizeof want, "%.0f", w);
+    snprintf(b, sizeof b, "...-3 dB width %s (expected about %.1f MHz)", M.tl.rows[3].value, w);
+    expect(b, atof(M.tl.rows[3].value) > w - 0.6 && atof(M.tl.rows[3].value) < w + 0.6); }
+  { freq_t fm = getFrequency(TL.mk * (sweep_points - 1) / (TL.n - 1));
+    snprintf(b, sizeof b, "...the marker starts on the least loss: %.2f MHz", fm / 1e6);
+    expect(b, fabs((double)fm - 14.1e6) < 0.3e6); }
+  lv_snap("lv_s21_filter");
+  push(); loop_once();
+  expect("ZOOM narrows the sweep around the marker", TL.p_zoom && frequency1 - frequency0 < 3500000);
+  lv_snap("lv_s21_zoom");
+  push(); expect("...and again goes back to the whole range", !TL.p_zoom);
+  long_push(); expect_view(V_ADV, A_S21);
+  n21 = sim_s21_sweeps;
+  dt_go(V_CHECK, 0); loop_once(); loop_once();
+  expect("other screens don't measure port 2 (no time lost)", sim_s21_sweeps == n21);
+  dt_go(V_CAL_SETUP, 0); dt_select(); attached = PART_OPEN; push(); attached = PART_SHORT; push(); attached = PART_LOAD; push();
+  expect("calibrating HF again drops its THRU (it depends on the new one)", slot_used[0] && !(slots[0]._cal_status & CALSTAT_ET));
+  attached = PART_THRU; dt_go(V_ADV, A_S21); dt_select(); loop_once(); dt_build_model();
+  expect("...so the tool asks for a THRU again", M.tl.card_text && !strcmp(M.tl.card_text, "THRU needed"));
+  key(0); loop_once(); dt_build_model();
+  expect("RANGE: 3.5 to 30 MHz has no calibration: says calibrate it", TL.p_range == 1 && TL.slot < 0 && M.tl.card_text && !strcmp(M.tl.card_text, "Calibrate first"));
+  lv_snap("lv_s21_nocal");
+  for (int k = 1; k < DT_CAL_PRESETS; k++) key(0);
+  key(2); loop_once(); long_push(); dt_go(V_MENU, 0);
+  attached = PART_ANTENNA;
 }
 static int dt_sim_lv(void) {
   printf("LV. LiteVNA 64 build\n");

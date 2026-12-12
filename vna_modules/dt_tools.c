@@ -15,7 +15,7 @@
  *
  * GPL v3 or later, same as NanoVNA-D.
  */
-enum { T_MATCH, T_STUB, T_CHOKE, T_DIP, T_LC, T_COUNT };
+enum { T_MATCH, T_STUB, T_CHOKE, T_DIP, T_LC, T_S21, T_COUNT };
 
 #define DT_2PI 6.2831853f
 
@@ -40,6 +40,9 @@ static struct {
   uint8_t d_range, d_zoom;
   freq_t d_lo, d_hi, d_f;    // sweep, dip
   float d_depth, d_q;
+  // Filter / Loss (port 2): the range, as the dip meter's
+  uint8_t p_range, p_zoom, p_busy, p_save_bad, p_picked;
+  freq_t p_lo, p_hi;
 } TL;
 
 static const freq_t dt_lc_presets[] = {1000000, 1800000, 3500000, 7000000, 10100000, 14000000, 21000000, 28000000, 50000000, 144000000};
@@ -265,6 +268,22 @@ static void dt_dip_range(void) {
   dt_tool_range(TL.d_lo, TL.d_hi, 0, SWEEP_POINTS_MAX);
 }
 
+// Filter / Loss: a calibration range, or a zoom into it
+static void dt_s21_range(void) {
+  if (!TL.p_picked) {                              // first time: the first range with a calibration
+    TL.p_picked = 1;
+    for (int i = 0; i < DT_CAL_PRESETS; i++) if (dt_cal_slot_for(dt_cal_ranges[i].lo, dt_cal_ranges[i].hi) >= 0) { TL.p_range = (uint8_t)i; break; }
+  }
+  if (!TL.p_zoom) { TL.p_lo = dt_cal_ranges[TL.p_range].lo; TL.p_hi = dt_cal_ranges[TL.p_range].hi; }
+  dt_tool_range(TL.p_lo, TL.p_hi, 0, SWEEP_POINTS_MAX);
+}
+// The sweep measures port 2 only while this tool is on screen
+static bool dt_want_s21(void) { return U.view == V_TOOL && TL.tool == T_S21; }
+static float dt_s21_db(const float *v) {
+  float p = v[0] * v[0] + v[1] * v[1];
+  return p > 1e-10f ? 10.0f * log10f(p) : -100.0f;
+}
+
 static void dt_tool_apply(void) {
   TL.have = 0; TL.n = 0; TL.mk_set = 0; TL.mk = -1;
   dt_enter();
@@ -281,6 +300,7 @@ static void dt_tool_apply(void) {
     }
     case T_CHOKE: dt_tool_range(DT_CHOKE_LO, DT_CHOKE_HI, 0, DT_CHART_MAX); break;
     case T_DIP:   dt_dip_range(); break;
+    case T_S21:   dt_s21_range(); break;
   }
   U.dirty = true;
 }
@@ -308,6 +328,15 @@ static void dt_tool_swept(void) {
       }
       break;
     case T_DIP: dt_dip_find(); break;
+    case T_S21: {
+      TL.n = sweep_points < DT_CHART_MAX ? sweep_points : DT_CHART_MAX;
+      for (int i = 0; i < TL.n; i++) TL.v[i] = dt_s21_db(measured[1][i * (sweep_points - 1) / (TL.n - 1)]);
+      int best = 0, mid = TL.n / 2;               // the marker on the least loss; flat (a cable): the middle
+      for (int i = 1; i < TL.n; i++) if (TL.v[i] > TL.v[best]) best = i;
+      if (TL.v[best] - TL.v[mid] < 0.05f) best = mid;
+      if (!TL.mk_set) TL.mk = (int16_t)best;
+      break;
+    }
   }
   TL.have = 1;
 }
@@ -320,7 +349,7 @@ static void dt_tool_open(int tool) {
   if (tool == T_MATCH && dt_band >= 0)             // the Antenna Check target
     TL.f[T_MATCH] = dt_target_freq ? dt_target_freq : dt_band_center(dt_band);
   TL.sol = 0;
-  TL.d_zoom = 0;
+  TL.d_zoom = 0; TL.p_zoom = 0; TL.p_save_bad = 0;
   dt_go(V_TOOL, 0);
   dt_tool_apply();
 }
@@ -339,8 +368,8 @@ static void dt_trow(const char *label, const char *value, uint8_t color) {
 }
 
 static const char *dt_tool_title(int tool) {
-  static const char *const t[2][T_COUNT] = {{"MATCHING", "CUT A STUB", "CHOKE TEST", "DIP METER", "COIL / CAPACITOR"},
-                                            {"PRISPÔSOBENIE", "REZANIE ÚSEKU", "TEST TLMIVKY", "DIPMETER", "CIEVKA / KONDENZÁTOR"}};
+  static const char *const t[2][T_COUNT] = {{"MATCHING", "CUT A STUB", "CHOKE TEST", "DIP METER", "COIL / CAPACITOR", "FILTER / LOSS"},
+                                            {"PRISPÔSOBENIE", "REZANIE ÚSEKU", "TEST TLMIVKY", "DIPMETER", "CIEVKA / KONDENZÁTOR", "FILTER / ÚTLM"}};
   return t[dt_lang][tool];
 }
 
@@ -596,6 +625,68 @@ static void dt_model_lc(void) {
                           "Meranie je hlavne odpor: diel môže byť blízko vlastnej rezonancie, alebo to nie je čistá cievka či kondenzátor.");
 }
 
+// Filter / Loss: S21 from PORT 1 to PORT 2, after a THRU on this range's calibration
+static void dt_model_s21(void) {
+  dt_tool_model_t *t = &M.tl;
+  static char val[12], rng[32], mk[32], best[32], wid[32], swr_s[12];
+  dt_set_keys(TR("RANGE", "ROZSAH"), TL.p_zoom ? TR("WIDE", "CELÉ") : "ZOOM", "THRU", "MENU");
+  { char *p = dt_fmt_freq(rng, TL.p_lo); p = dt_cat(p, " \x83 "); dt_fmt_freq(p, TL.p_hi); }
+  dt_trow(TR("RANGE", "ROZSAH"), rng, DT_TC_ACCENT);
+  t->card_label = TR("PORT 1 TO PORT 2", "Z PORT 1 DO PORT 2");
+  if (TL.p_busy) { t->card_text = TR("Measuring THRU...", "Meriam THRU..."); t->card_color = DT_TC_MUTED; return; }
+  if (TL.slot < 0) {
+    t->card_text = TR("Calibrate first", "Najprv kalibrujte"); t->card_color = DT_TC_WARN;
+    t->card_sub = TR("OPEN, SHORT, LOAD on PORT 1, then THRU", "OPEN, SHORT, LOAD na PORT 1, potom THRU");
+    t->note = TR("Calibrate > the range shown, then come back here for the THRU. RANGE picks another one.",
+                 "Kalibrácia > ukázaný rozsah, potom sa sem vráťte pre THRU. ROZSAH vyberie iný.");
+    return;
+  }
+  if (TL.p_save_bad) { t->card_text = TR("THRU not saved", "THRU sa neuložilo"); t->card_color = DT_TC_WARN;
+                       t->card_sub = TR("The flash did not take it. Press THRU again.", "Pamäť ho neprijala. Stlačte THRU znova."); return; }
+  if (!(cal_status & CALSTAT_ET)) {
+    t->card_text = TR("THRU needed", "Treba THRU"); t->card_color = DT_TC_WARN;
+    t->card_sub = TR("Join PORT 1 to PORT 2, press THRU", "Spojte PORT 1 a PORT 2, stlačte THRU");
+    t->note = TR("Use the cables you will measure with, their ends joined with a barrel. The part then goes where the join was.",
+                 "Použite káble, s ktorými budete merať, konce spojené spojkou. Diel potom pôjde namiesto spojky.");
+    return;
+  }
+  if (!TL.have || TL.n < 2) { t->card_text = TR("Measuring...", "Meriam..."); t->card_color = DT_TC_MUTED; return; }
+  // the chart: dB, with a line 3 dB under the least loss
+  int bi = 0; float lo = 0, hi = -100;
+  for (int i = 0; i < TL.n; i++) { if (TL.v[i] < lo) lo = TL.v[i]; if (TL.v[i] > hi) { hi = TL.v[i]; bi = i; } }
+  t->n = TL.n; t->log = 0;
+  t->lo = lo < -80 ? -100 : lo < -60 ? -80 : lo < -40 ? -60 : lo < -20 ? -40 : -20;
+  t->hi = hi > 0 ? hi + 3 : 3;
+  for (int i = 0; i < TL.n; i++) t->v[i] = TL.v[i];
+  t->line = hi - 3; t->line_label = TR(MINUS "3 dB", MINUS "3 dB");
+  t->mk = TL.mk; t->f0 = frequency0; t->f1 = frequency1;
+  int m = TL.mk >= 0 && TL.mk < TL.n ? TL.mk : bi, mi = m * (sweep_points - 1) / (TL.n - 1);
+  float db = TL.v[m];
+  { char *p = dt_fmt_freq(mk, getFrequency(mi)); p = dt_cat(p, "   "); p = dt_fmt_fixed(p, db, 1); dt_cat(p, " dB"); }
+  dt_trow(TR("MARKER", "ZNAČKA"), mk, DT_TC_TEXT);
+  // least loss, and the -3 dB width around it, on every point of the sweep
+  int n = sweep_points, b = 0;
+  for (int i = 1; i < n; i++) if (dt_s21_db(measured[1][i]) > dt_s21_db(measured[1][b])) b = i;
+  float bdb = dt_s21_db(measured[1][b]);
+  { char *p = dt_fmt_fixed(best, -bdb, 1); p = dt_cat(p, TR(" dB at ", " dB na ")); dt_fmt_freq(p, getFrequency(b)); }
+  dt_trow(TR("LEAST LOSS", "NAJMENŠÍ ÚTLM"), best, DT_TC_TEXT);
+  int l = b, h = b;
+  while (l > 0 && dt_s21_db(measured[1][l]) > bdb - 3) l--;
+  while (h < n - 1 && dt_s21_db(measured[1][h]) > bdb - 3) h++;
+  bool edges = dt_s21_db(measured[1][l]) <= bdb - 3 && dt_s21_db(measured[1][h]) <= bdb - 3;
+  if (edges) dt_fmt_freq(wid, getFrequency(h) - getFrequency(l));
+  else strcpy(wid, TR("wider than the range", "širšie ako rozsah"));
+  dt_trow(TR(MINUS "3 dB WIDTH", MINUS "3 dB ŠÍRKA"), wid, DT_TC_TEXT);
+  { float sw = swr(0, measured[0][mi]); if (vna_isinff(sw) || sw > 99) strcpy(swr_s, "> 99"); else dt_fmt_fixed(swr_s, sw, 2); }
+  dt_trow(TR("INPUT SWR", "SWR NA VSTUPE"), swr_s, DT_TC_TEXT);
+  // the big number: loss at the marker (or gain, for an amplifier)
+  dt_fmt_fixed(val, db > 0 ? db : -db, 1);
+  t->card_label = db > 0.05f ? TR("GAIN AT THE MARKER", "ZISK NA ZNAČKE") : TR("LOSS AT THE MARKER", "ÚTLM NA ZNAČKE");
+  t->card_value = val; t->card_unit = "dB"; t->card_color = DT_TC_STRONG;
+  if (lo < -50) t->note = TR("Readings far down (a filter's stop band) are rough: leakage between the ports is not taken out.",
+                             "Hodnoty hlboko dole (nepriepustné pásmo filtra) sú len približné: presluch medzi portmi sa neodpočíta.");
+}
+
 static void dt_tool_model(void) {
   M.screen = DT_SCR_TOOL; M.title = dt_tool_title(TL.tool);
   M.cal = TL.slot >= 0;
@@ -607,6 +698,7 @@ static void dt_tool_model(void) {
     case T_CHOKE: dt_model_choke(); break;
     case T_DIP:   dt_model_dip(); M.cal = TL.slot >= 0 ? 1 : -1; break;
     case T_LC:    dt_model_lc(); break;
+    case T_S21:   dt_model_s21(); break;
   }
 }
 
@@ -651,6 +743,27 @@ static void dt_dip_zoom(void) {
   dt_tool_apply();
 }
 
+// THRU: on the calibration this range uses, then saved into its slot
+static void dt_s21_thru(void) {
+  if (TL.slot < 0 || TL.p_busy) return;
+  TL.p_busy = 1; TL.p_save_bad = 0; U.dirty = true;
+  dt_render();                                     // "Measuring THRU..." first
+  cal_collect_thru();
+  TL.p_save_bad = caldata_save(TL.slot) != 0;
+  TL.p_busy = 0;
+  dt_tool_apply();
+}
+static void dt_s21_zoom(void) {
+  if (TL.p_zoom) { TL.p_zoom = 0; TL.mk_set = 0; dt_tool_apply(); return; }
+  if (TL.n < 2) return;
+  int m = TL.mk >= 0 ? TL.mk : 0;
+  freq_t fm = getFrequency(m * (sweep_points - 1) / (TL.n - 1)), span = (TL.p_hi - TL.p_lo) / 10;
+  freq_t lo = fm > span / 2 + TL.p_lo ? fm - span / 2 : TL.p_lo, hi = lo + span;
+  if (hi > TL.p_hi) { hi = TL.p_hi; lo = hi - span; }
+  TL.p_lo = lo; TL.p_hi = hi; TL.p_zoom = 1; TL.mk_set = 0;
+  dt_tool_apply();
+}
+
 static void dt_tool_key(int k) {
   switch (TL.tool) {
     case T_MATCH:
@@ -679,6 +792,12 @@ static void dt_tool_key(int k) {
       if (k == 2) dt_tool_kp_open();
       if (k == 3) dt_tool_back();
       break;
+    case T_S21:
+      if (k == 0) { TL.p_range = (TL.p_range + 1) % DT_CAL_PRESETS; TL.p_zoom = 0; TL.p_save_bad = 0; dt_tool_apply(); }
+      if (k == 1) dt_s21_zoom();
+      if (k == 2) dt_s21_thru();
+      if (k == 3) dt_tool_back();
+      break;
   }
 }
 
@@ -691,7 +810,7 @@ static void dt_tool_move(int dir) {
       else dt_coax_set((DT_COAX_IDX + (dir > 0 ? 1 : DT_COAX_COUNT - 1)) % DT_COAX_COUNT);
       U.dirty = true;
       break;
-    case T_CHOKE: case T_DIP: {
+    case T_CHOKE: case T_DIP: case T_S21: {
       if (TL.n < 2) break;
       int mk = (TL.mk < 0 ? 0 : TL.mk) + dir;
       if (mk >= 0 && mk < TL.n) TL.mk = (int16_t)mk;
@@ -706,6 +825,7 @@ static void dt_tool_move(int dir) {
 static void dt_tool_select(void) {
   if (dt_tool_has_freq()) dt_tool_kp_open();
   else if (TL.tool == T_DIP) dt_dip_zoom();
+  else if (TL.tool == T_S21) dt_s21_zoom();
 }
 
 static void dt_tool_touch(int x, int y) {
@@ -713,7 +833,7 @@ static void dt_tool_touch(int x, int y) {
   int fr = TL.tool == T_MATCH ? 1 : 0;
   int ry = DT_TOOL_ROWS_Y + fr * DT_CHECK_ROW_H;
   if (dt_tool_has_freq() && y >= ry && y < ry + DT_CHECK_ROW_H) { dt_tool_kp_open(); return; }
-  if (TL.tool == T_CHOKE || TL.tool == T_DIP) {     // tap the chart: the marker there
+  if (TL.tool == T_CHOKE || TL.tool == T_DIP || TL.tool == T_S21) {     // tap the chart: the marker there
     dt_build_model();                               // the chart sits where the last frame drew it
     int i = dt_tool_chart_hit(&M, x, y);
     if (i >= 0) { TL.mk = (int16_t)i; TL.mk_set = 1; U.dirty = true; }
@@ -758,6 +878,13 @@ static const char *dt_tool_help(void) {
     "Too small or too large to read: it says which way to change the frequency. Q is how clean the part is: high is good.",
     "#CIEVKA / KONDENZÁTOR\nCievku alebo kondenzátor pripojte priamo na PORT 1 a odčítajte hodnotu pri ukázanej frekvencii. " MINUS " a + menia bežné frekvencie, FREKV. zadá inú.\n"
     "Príliš malé alebo veľké na meranie: povie, kam frekvenciu posunúť. Q ukazuje, aký čistý je diel: vysoké je dobré.");
+  case T_S21: return TR(
+    "#FILTER / LOSS\nThe signal goes out of PORT 1, through a filter, cable or attenuator, and into PORT 2. It shows how much is lost on the way.\n"
+    "First calibrate the range as usual. Then join the two cables you will use with a barrel and press THRU. The part then goes where the barrel was.\n"
+    "RANGE picks the range, ZOOM looks closer around the marker. The jog or a tap on the chart moves the marker.",
+    "#FILTER / ÚTLM\nSignál ide z PORT 1 cez filter, kábel alebo atenuátor do PORT 2. Ukáže, koľko sa ho cestou stratí.\n"
+    "Najprv kalibrujte rozsah ako obvykle. Potom spojte oba káble, s ktorými budete merať, spojkou a stlačte THRU. Diel potom pôjde namiesto spojky.\n"
+    "ROZSAH vyberie rozsah, ZOOM sa pozrie bližšie okolo značky. Koliesko alebo ťuknutie do grafu posúva značku.");
   }
   return NULL;
 }

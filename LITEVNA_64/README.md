@@ -17,7 +17,7 @@ calibration, storage and controls on top, the way the NanoVNA-F V2 port does.
 and controls pass the simulator, and the measurement code is AetherVNA's,
 which works on AetherVNA's own unit (hardware revision 2: AT32F403A, MS5351M,
 two MAX2871). DipStick on a real unit has not been tried yet. The current build
-is **V0.4**.
+is **V0.5**.
 
 Working, by design: Antenna Check, Multi-band Scan, Tune Mode, Cable Check,
 Coax Test, the charts, the open / short / load calibration wizard, saved
@@ -25,16 +25,37 @@ results, settings, firmware update mode, and the tools below.
 
 ## Tools (LiteVNA only)
 
-The LiteVNA has room the other models don't, so it has five more tools under
+The LiteVNA has room the other models don't, so it has six more tools under
 **Advanced**. Each one measures live: change something and the screen follows.
 
-| Tool | What you connect to PORT 1 | What it tells you |
+| Tool | What you connect | What it tells you |
 |---|---|---|
 | **Matching** | the antenna | the coil and capacitor (an L-network) that bring it to 1:1 at one frequency, drawn as a picture: which part goes in line, which goes to ground, and on which side. It starts at the Antenna Check target. The jog or OTHER shows the other ways to do it; a low-pass one comes first, as it also cuts harmonics |
 | **Cut a Stub** | a piece of coax, far end open or shorted | how long to cut a 1/4 or 1/2 wave piece for a frequency, from the coax's velocity factor (the coax chosen in Cable Check). Then where the piece resonates now, and how much more to cut off, until it says ON FREQUENCY |
 | **Choke Test** | a common-mode choke, from the centre pin to the shell | its impedance on every HF band: over 1 kΩ good, 500 Ω OK, less weak. Needs the HF calibration |
 | **Dip Meter** | a small wire loop, held near a trap or tuned circuit | the circuit's resonant frequency, the dip's depth and a rough Q. ZOOM looks closer. Works with no calibration too |
 | **Coil / Capacitor** | the part, straight across the port | a coil's µH or a capacitor's pF at the frequency shown, and its Q. If the part is too small or too large to read there, it says which way to change the frequency |
+| **Filter / Loss** (from V0.5) | a filter, cable or attenuator from PORT 1 to **PORT 2** | how much signal it loses (or an amplifier gains) at the marker, the least loss and where, the −3 dB width, and the input SWR, on a chart over a calibration range. ZOOM looks closer around the marker |
+
+### Port 2: Filter / Loss (from V0.5)
+
+The signal always leaves by PORT 1; PORT 2 only listens. To measure through a part:
+
+1. Calibrate the range as usual (OPEN, SHORT, LOAD on PORT 1).
+2. Open **Advanced → Filter / Loss**. RANGE picks the calibration range.
+3. Join the two cables you'll measure with, using a barrel, and press **THRU**.
+   It's kept with that range's calibration; calibrating the range again drops it,
+   because it depends on the new one, and the tool asks for it again.
+4. Put the part where the barrel was.
+
+The correction is AetherVNA's "enhanced response": the THRU also measures how
+well PORT 2 is matched, as PORT 1 sees it, so the mismatch at PORT 1's end
+comes out. Not corrected: leakage between the ports (no isolation step), so
+readings far down a filter's stop band, past about 50 dB, are rough; and
+PORT 2's own match against a part that is badly matched on its output side
+(at −20 dB on PORT 2 and −10 dB on the part, up to 0.28 dB). Port 2 is
+measured only while this tool is on screen, so the other screens keep their
+speed.
 
 Each has a help page: tap its title.
 
@@ -47,7 +68,10 @@ Windows, `/dev/ttyACM0` on Linux), the same kind every NanoVNA firmware uses
 and **save them as Touchstone files** (`.s1p`) for other programs or a forum
 post. The screen goes on as usual while a PC is connected.
 
-- Port 1 (S11) only: S21 reads 0.
+- S11 and S21 (from V0.5; S21 read 0 before). S21 is corrected when the
+  calibration used has a THRU (made in Filter / Loss), otherwise it is the raw
+  ratio, as on other NanoVNAs; `cal` says which. Port 2 is measured only when
+  the PC asks for S21 (a plain `scan`, or `data 1`), as it takes a third longer.
 - 50 kHz to 6.3 GHz, up to 401 points a sweep.
 - The PC's sweeps use the calibration on the screen if it covers their range,
   otherwise the saved one that covers it most closely, otherwise none: calibrate
@@ -57,8 +81,8 @@ post. The screen goes on as usual while a PC is connected.
   calibration a sweep uses), and `reset` (`reset dfu` starts Zeenko's update
   mode, so the unit can be updated without the jog).
 
-Not yet: brightness control (the backlight is full on), PORT 2 (S21), the
-microSD slot.
+Not yet: brightness control (the backlight is full on), the microSD slot,
+full two-port correction (S12 and S22 would need the part turned round).
 
 ## Installing, and going back
 
@@ -154,13 +178,16 @@ Please open an issue with what you saw. Most useful:
   Manager's error for it (or `dmesg` on Linux) helps.
 - Above 3 GHz: after calibrating 3 to 6.3 GHz, what does Antenna Check show
   with the 50 ohm load, and with a 5.8 GHz antenna you know?
+- Port 2: after the THRU in Filter / Loss, does the barrel read 0.0 dB across
+  the range? A known attenuator (10 dB, say), or a cable whose loss you know?
+  With the two ports left open, how far down does it read (the leakage)?
 
 ## Building
 
 Needs only `arm-none-eabi-gcc` (with newlib-nano):
 
     make -C LITEVNA_64          # build/LiteVNA64_DipStick-<version>.bin
-    make -C LITEVNA_64 test     # the jog gestures and the USB shell, on this PC
+    make -C LITEVNA_64 test     # the jog gestures, the USB shell and the error correction, on this PC
 
 The simulator runs the shared screens as this build draws them:
 

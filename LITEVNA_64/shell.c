@@ -7,7 +7,7 @@
 //   sweep [start [stop [points]]]   the range the next data / scan uses (prints it with none)
 //   scan start stop [points [mask]] measures it; mask bits: 1 frequency, 2 S11, 4 S21
 //   frequencies                     the frequency of each point
-//   data [0|1]                      S11 (calibrated, as below), or S21 (always 0: port 1 only)
+//   data [0|1]                      S11 or S21, calibrated as below
 //   cal                             which calibration the range uses
 //   pause, resume                   accepted (DipStick sweeps only for its own screens)
 //   reset [dfu]                     restart, or Zeenko's update mode
@@ -15,15 +15,17 @@
 // The PC's sweeps are measured between the screen's own points and kept apart from them, so
 // the screen goes on as it was. S11 is corrected with the calibration in use if it covers the
 // whole range, otherwise with the saved one that covers it most closely (as the screens pick
-// theirs), otherwise not at all ("cal" says which). Included by dipstick.c. GPL v3 or later.
+// theirs), otherwise not at all ("cal" says which). S21 is corrected when that calibration has
+// a THRU (made in the Filter / Loss tool), otherwise it is the raw ratio, as on any NanoVNA.
+// Included by dipstick.c. GPL v3 or later.
 
 #define SH_POINTS_MAX 401
 
 static freq_t sh_f0, sh_f1;
 static uint16_t sh_n;
-static uint8_t sh_have, sh_fresh, sh_running;
-static uint16_t sh_done;                      // points of sh_s11 measured for the range
-static float sh_s11[SH_POINTS_MAX][2];
+static uint8_t sh_have, sh_fresh, sh_running;  // sh_fresh: 1 S11, 2 S21 measured and not yet read
+static uint16_t sh_done;                      // points measured for the range
+static float sh_s11[SH_POINTS_MAX][2], sh_s21[SH_POINTS_MAX][2];
 
 //------------------------------------------------------------------------------
 // Output
@@ -100,34 +102,38 @@ static const properties_t *sh_cal(int *slot) {
   return id >= 0 ? get_properties(id) : NULL;
 }
 // One point; a stored calibration is read straight from flash, so the screen's stays as it is
-static void sh_point(int i, const properties_t *cal) {
+static void sh_point(int i, const properties_t *cal, bool s21) {
   freq_t f = sh_freq(i);
-  cf_t g;
+  cf_t g, t = {0, 0};
   rf_set_freq(f);
-  rf_measure_s11(&g, 1);
-  float d[2] = {g.re, g.im};
+  rf_measure(&g, s21 ? &t : 0, 1);
+  float d[2] = {g.re, g.im}, e[2] = {t.re, t.im};
   if (cal) {
-    float c[3][2];
+    float c[4][2];
     cal_interpolate_from(cal, f, c);
     apply_error_term(d, c);
+    if (s21 && (cal->_cal_status & CALSTAT_ET)) apply_s21(e, d, c[ETERM_ES], c[ETERM_ET]);
   }
   sh_s11[i][0] = d[0]; sh_s11[i][1] = d[1];
+  sh_s21[i][0] = e[0]; sh_s21[i][1] = e[1];
   usb_poll();
 }
+// mask bits: 1 frequency, 2 S11, 4 S21
 static void sh_line(int i, uint32_t mask) {
   bool sp = false;
   if (mask & 1) { sh_uint(sh_freq(i)); sp = true; }
   if (mask & 2) { if (sp) usb_putc(' '); sh_num(sh_s11[i][0]); usb_putc(' '); sh_num(sh_s11[i][1]); sp = true; }
-  if (mask & 4) { if (sp) usb_putc(' '); usb_puts("0.000000 0.000000"); }
+  if (mask & 4) { if (sp) usb_putc(' '); sh_num(sh_s21[i][0]); usb_putc(' '); sh_num(sh_s21[i][1]); }
   usb_puts("\r\n");
 }
-// The whole range, each point printed as it is measured (mask 0: nothing printed)
-static void sh_measure(uint32_t mask) {
+// The whole range, each point printed as it is measured (mask 0: nothing printed); port 2 too
+// when s21 (a third more time)
+static void sh_measure(uint32_t mask, bool s21) {
   int slot;
   const properties_t *cal = sh_cal(&slot);
   sh_done = 0;
   for (int i = 0; i < sh_n; i++) {
-    sh_point(i, cal);
+    sh_point(i, cal, s21);
     sh_done = (uint16_t)(i + 1);
     if (mask) sh_line(i, mask);
   }
@@ -151,7 +157,7 @@ static bool sh_set_range(int argc, char **argv) {   // argv: start [stop [points
 static void sh_info(void) {
   usb_puts("Board: LiteVNA 64\r\n"
            "Firmware: DipStick " DT_LV_VERSION " (" DT_VERSION "), an antenna analyzer\r\n"
-           "Measures port 1 (S11) only: S21 reads 0\r\n"
+           "Measures port 1 (S11) and port 2 (S21); S21 is corrected after a THRU (Filter / Loss tool)\r\n"
            "Range: 50 kHz to 6.3 GHz, up to 401 points\r\n"
            "Calibration: the unit's own, chosen to cover the range (command: cal)\r\n"
            "Build: " __DATE__ " " __TIME__ "\r\n");
@@ -165,7 +171,8 @@ static void sh_cmd_cal(void) {
   if (p == &current_props) usb_puts("in use on the screen, ");
   else { usb_puts("saved slot "); sh_uint((uint32_t)slot + 1); usb_puts(", "); }
   sh_mhz(p->_cal_frequency0); usb_puts(" to "); sh_mhz(p->_cal_frequency1); usb_puts(" MHz, ");
-  sh_uint(p->_cal_sweep_points); usb_puts(" points\r\n");
+  sh_uint(p->_cal_sweep_points); usb_puts(" points, ");
+  usb_puts(p->_cal_status & CALSTAT_ET ? "with a THRU (S21 corrected)\r\n" : "no THRU (S21 raw)\r\n");
 }
 
 static void shell_run(char *line) {
@@ -193,7 +200,10 @@ static void shell_run(char *line) {
     uint32_t mask = 0;
     if (n < 2 || !sh_set_range(n > 3 ? 3 : n, a) || (n >= 4 && !sh_parse_uint(a[3], &mask)))
       usb_puts("usage: scan start(Hz) stop(Hz) [points 1-401 [outmask: 1 freq, 2 S11, 4 S21]]\r\n");
-    else { sh_measure(mask); sh_fresh = 1; }
+    else {                                    /* no mask (NanoVNA-Saver): data 0 and 1 follow, so both ports */
+      bool s21 = !mask || (mask & 4);
+      sh_measure(mask, s21); sh_fresh = s21 ? 3 : 1;
+    }
   }
   else if (!strcmp(cmd, "frequencies")) {
     sh_default_range();
@@ -203,11 +213,15 @@ static void shell_run(char *line) {
     uint32_t ch = 0;
     if (n && (!sh_parse_uint(a[0], &ch) || ch > 1)) { usb_puts("usage: data [0 S11 | 1 S21]\r\n"); return; }
     sh_default_range();
-    if (ch == 1) { for (int i = 0; i < sh_n; i++) usb_puts("0.000000 0.000000\r\n"); return; }
-    if (sh_fresh && sh_done == sh_n) {        // right after a scan: what it measured
-      for (int i = 0; i < sh_n; i++) sh_line(i, 2);
-      sh_fresh = 0;
-    } else sh_measure(2);                     // otherwise measured now
+    uint8_t bit = ch ? 2 : 1;
+    uint32_t mask = ch ? 4 : 2;
+    if ((sh_fresh & bit) && sh_done == sh_n) {  // measured and not yet read (after scan, or the other channel's data)
+      for (int i = 0; i < sh_n; i++) sh_line(i, mask);
+      sh_fresh &= (uint8_t)~bit;
+    } else {                                  // measured now, both ports: the other channel is usually asked next
+      sh_measure(mask, true);
+      sh_fresh = (uint8_t)(3 & ~bit);
+    }
   }
   else if (!strcmp(cmd, "cal")) sh_cmd_cal();
   else if (!strcmp(cmd, "reset")) {

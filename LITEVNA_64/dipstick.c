@@ -25,6 +25,7 @@
 #include "hw.h"
 #include "rf.h"
 #include "jog.h"
+#include "cal_math.h"
 #include "dt_gfx.h"
 #include "dt_screens.h"                     // TR(): this file's own screens are in English or Slovak too
 
@@ -67,6 +68,7 @@ enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 #define ETERM_ED 0                          // directivity, kept where LOAD was read
 #define ETERM_ES 1                          // source match, where OPEN was
 #define ETERM_ER 2                          // reflection tracking, where SHORT was
+#define ETERM_ET 3                          // transmission tracking (port 2), where THRU was
 #define CALSTAT_LOAD  0x001
 #define CALSTAT_OPEN  0x002
 #define CALSTAT_SHORT 0x004
@@ -255,18 +257,9 @@ static void set_sweep_frequency(int t, freq_t f) {
   else { frequency1 = f; if (frequency0 > f) frequency0 = f; }
 }
 
-// S11m' = S11m - Ed;  S11a = S11m' / (Er + Es S11m')
-static void apply_error_term(float d[2], float c[3][2]) {
-  float mr = d[0] - c[ETERM_ED][0], mi = d[1] - c[ETERM_ED][1];
-  float er = c[ETERM_ER][0] + mr * c[ETERM_ES][0] - mi * c[ETERM_ES][1];
-  float ei = c[ETERM_ER][1] + mr * c[ETERM_ES][1] + mi * c[ETERM_ES][0];
-  float sq = er * er + ei * ei;
-  if (sq <= 0) return;
-  d[0] = (mr * er + mi * ei) / sq;
-  d[1] = (mi * er - mr * ei) / sq;
-}
-// Error terms at f, from a calibration's own frequency grid (the one in use, or a saved one)
-static void cal_interpolate_from(const properties_t *p, freq_t f, float c[3][2]) {
+// Error terms at f, from a calibration's own frequency grid (the one in use, or a saved one):
+// Ed, Es, Er and Et (ETERM_*)
+static void cal_interpolate_from(const properties_t *p, freq_t f, float c[4][2]) {
   int n = p->_cal_sweep_points, i = 0;
   float t = 0;
   if (n < 2 || f <= p->_cal_frequency0) i = 0;
@@ -278,33 +271,40 @@ static void cal_interpolate_from(const properties_t *p, freq_t f, float c[3][2])
     t = (float)(pos % span) / (float)span;
     if (i > n - 2) { i = n - 2; t = 1; }
   }
-  for (int k = 0; k < 3; k++)
+  for (int k = 0; k < 4; k++)
     for (int j = 0; j < 2; j++) {
       float a = p->_cal_data[k][i][j], b = n > 1 ? p->_cal_data[k][i + 1][j] : a;
       c[k][j] = a + (b - a) * t;
     }
 }
-static void cal_interpolate(freq_t f, float c[3][2]) { cal_interpolate_from(&current_props, f, c); }
+static void cal_interpolate(freq_t f, float c[4][2]) { cal_interpolate_from(&current_props, f, c); }
 
-// One sweep into measured[0]. Returns false if the jog or a touch cut it short.
+// One sweep into measured[0] (S11), and measured[1] (S21) when a screen wants port 2 (the
+// Filter / Loss tool) or a THRU is being calibrated. Returns false if the jog or a touch cut
+// it short.
+static bool dt_want_s21(void);              // dt_tools.c
+static bool sweep_s21_forced;
 static bool sweep(bool break_on_operation) {
   int n = sweep_points;
-  bool apply = (cal_status & CALSTAT_APPLY) != 0;
+  bool apply = (cal_status & CALSTAT_APPLY) != 0, apply21 = apply && (cal_status & CALSTAT_ET);
   bool same_grid = cal_frequency0 == frequency0 && cal_frequency1 == frequency1 && cal_sweep_points == n;
+  bool s21 = sweep_s21_forced || dt_want_s21();
   for (int i = 0; i < n; i++) {
     freq_t f = getFrequency(i);
-    cf_t g;
+    cf_t g, t;
     rf_set_freq(f);
-    rf_measure_s11(&g, sweep_avg);
-    float d[2] = {g.re, g.im};
+    rf_measure(&g, s21 ? &t : 0, sweep_avg);
+    float d[2] = {g.re, g.im}, e[2] = {0, 0};
+    if (s21) { e[0] = t.re; e[1] = t.im; }
     if (apply) {
-      float c[3][2];
-      if (same_grid) memcpy(c, (float[3][2]){{cal_data[0][i][0], cal_data[0][i][1]}, {cal_data[1][i][0], cal_data[1][i][1]},
-                                             {cal_data[2][i][0], cal_data[2][i][1]}}, sizeof c);
+      float c[4][2];
+      if (same_grid) for (int k = 0; k < 4; k++) { c[k][0] = cal_data[k][i][0]; c[k][1] = cal_data[k][i][1]; }
       else cal_interpolate(f, c);
       apply_error_term(d, c);
+      if (s21 && apply21) apply_s21(e, d, c[ETERM_ES], c[ETERM_ET]);
     }
     measured[0][i][0] = d[0]; measured[0][i][1] = d[1];
+    measured[1][i][0] = e[0]; measured[1][i][1] = e[1];
     usb_service();
     if (break_on_operation) {
       input_poll();
@@ -357,17 +357,31 @@ static void cal_collect(int type) {
     [CAL_OPEN]  = {CALSTAT_OPEN,  (uint16_t)~(CALSTAT_ES | CALSTAT_ER | CALSTAT_APPLY)},
     [CAL_SHORT] = {CALSTAT_SHORT, (uint16_t)~(CALSTAT_ES | CALSTAT_ER | CALSTAT_APPLY)},
   };
-  if (type < 0 || type > CAL_SHORT) return;            // one port: no THRU or ISOLATION here
+  if (type < 0 || type > CAL_SHORT) return;            // THRU: cal_collect_thru, from the Filter / Loss tool
   if (cal_frequency0 != frequency0 || cal_frequency1 != frequency1 || cal_sweep_points != sweep_points) {
     cal_status = 0;
     cal_frequency0 = frequency0; cal_frequency1 = frequency1; cal_sweep_points = sweep_points;
   }
+  cal_status &= ~(CALSTAT_ET | CALSTAT_THRU);          // a THRU depends on Es: it is done again after
   cal_status &= how[type].clr;
   cal_status |= how[type].set;
   sweep_avg = CAL_AVG;
   sweep(false);                                        // APPLY is off: raw readings
   sweep_avg = 1;
   memcpy(cal_data[type], measured[0], sizeof measured[0]);
+}
+// THRU, on the calibration in use (OPEN, SHORT and LOAD done): a cable or barrel from PORT 1
+// to PORT 2. Measured on the calibration's own grid; Et comes from its raw S21 and its
+// corrected S11 (cal_math.h). The sweep is left on that grid.
+static void cal_collect_thru(void) {
+  if (!(cal_status & CALSTAT_APPLY)) return;
+  cal_status &= ~(CALSTAT_ET | CALSTAT_THRU);          // S21 raw, S11 corrected
+  frequency0 = cal_frequency0; frequency1 = cal_frequency1; sweep_points = cal_sweep_points;
+  sweep_avg = CAL_AVG; sweep_s21_forced = true;
+  sweep(false);
+  sweep_avg = 1; sweep_s21_forced = false;
+  for (int i = 0; i < sweep_points; i++) s21_et_from_thru(measured[1][i], measured[0][i], cal_data[ETERM_ES][i], cal_data[ETERM_ET][i]);
+  cal_status |= CALSTAT_ET | CALSTAT_THRU;
 }
 static void cal_done(void) {
   if (!(cal_status & CALSTAT_LOAD)) eterm_set(ETERM_ED, 0, 0);

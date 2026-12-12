@@ -80,13 +80,13 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 enum { M_CHECK, M_MULTI, M_TUNE, M_CABLE, M_SAVED, M_CAL, M_SETTINGS, M_ADV, M_COUNT };
 #ifdef DT_LITEVNA
 // The LiteVNA has the room for more tools (dt_tools.c): in the same order as T_MATCH...
-enum { A_SWR, A_SMITH, A_RX, A_COAXT, A_MATCH, A_STUB, A_CHOKE, A_DIP, A_LC, A_COUNT };
+enum { A_SWR, A_SMITH, A_RX, A_COAXT, A_MATCH, A_STUB, A_CHOKE, A_DIP, A_LC, A_S21, A_COUNT };
 #else
 enum { A_SWR, A_SMITH, A_RX, A_COAXT, A_COUNT };
 #endif
 #define DT_VERSION "DT-1.14"      // shown on the About screen (H4 and V2 builds)
 #define DT_FV2_VERSION "V0.15"    // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
-#define DT_LV_VERSION "V0.4"      // the LiteVNA 64 port's own version (the same number is in LITEVNA_64/Makefile)
+#define DT_LV_VERSION "V0.5"      // the LiteVNA 64 port's own version (the same number is in LITEVNA_64/Makefile)
 #if defined(DT_FV2)
 #ifdef DT_FV3                     // NanoVNA-F V3: its own version number (the same number is in NANOVNA_F_V2/Makefile)
 #undef DT_FV2_VERSION
@@ -495,6 +495,7 @@ static const char *const dt_adv_notes[] = {
   "A common-mode choke's impedance on every HF band: good, OK or weak.",
   "A wire loop on PORT 1 finds the resonance of a trap or tuned circuit nearby.",
   "A coil's inductance or a capacitor's value at a frequency you pick.",
+  "Loss through a filter, cable or attenuator, from PORT 1 to PORT 2.",
 #endif
 };
 static const char *const dt_adv_notes_sk[] = {
@@ -508,6 +509,7 @@ static const char *const dt_adv_notes_sk[] = {
   "Impedancia tlmivky proti súfázovému prúdu na každom pásme HF: dobrá, OK alebo slabá.",
   "Slučka z drôtu na PORT 1 nájde rezonanciu odlaďovača alebo ladeného obvodu.",
   "Indukčnosť cievky alebo kapacita kondenzátora pri frekvencii, ktorú zvolíte.",
+  "Útlm filtra, kábla alebo atenuátora, z PORT 1 do PORT 2.",
 #endif
 };
 _Static_assert(sizeof dt_adv_notes / sizeof dt_adv_notes[0] == A_COUNT, "one note per Advanced entry");
@@ -672,8 +674,8 @@ static void dt_build_model(void) {
   case V_ADV: {
 #ifdef DT_LITEVNA
     static const char *const labels[2][A_COUNT] = {
-      {"SWR Chart", "Smith Chart", "R + jX Chart", "Coax Test", "Matching", "Cut a Stub", "Choke Test", "Dip Meter", "Coil / Capacitor"},
-      {"Graf SWR", "Smithov diagram", "Graf R + jX", "Impedancia kábla", "Prispôsobenie", "Rezanie úseku", "Test tlmivky", "Dipmeter", "Cievka / kondenzátor"}};
+      {"SWR Chart", "Smith Chart", "R + jX Chart", "Coax Test", "Matching", "Cut a Stub", "Choke Test", "Dip Meter", "Coil / Capacitor", "Filter / Loss"},
+      {"Graf SWR", "Smithov diagram", "Graf R + jX", "Impedancia kábla", "Prispôsobenie", "Rezanie úseku", "Test tlmivky", "Dipmeter", "Cievka / kondenzátor", "Filter / útlm"}};
 #else
     static const char *const labels[2][A_COUNT] = {{"SWR Chart", "Smith Chart", "R + jX Chart", "Coax Test"},
                                                    {"Graf SWR", "Smithov diagram", "Graf R + jX", "Impedancia kábla"}};
@@ -689,6 +691,7 @@ static void dt_build_model(void) {
     M.items[A_CHOKE].value = "1.8\x83" "30 MHz";
     M.items[A_DIP].value = TR("loop on PORT 1", "slučka na PORT 1");
     M.items[A_LC].value = DT_UMICRO "H, pF";
+    M.items[A_S21].value = "PORT 1 \x83 2";
 #endif
     M.n_items = A_COUNT;
     M.note = (dt_lang ? dt_adv_notes_sk : dt_adv_notes)[U.sel < A_COUNT ? U.sel : 0];
